@@ -3,7 +3,7 @@
  * Before every rollback or import, an automatic safety snapshot of the current state is recorded.
  */
 
-import { clonePlain, normalizeSettings, SCHEMA_VERSION } from './defaults.js';
+import { clonePlain, normalizeSettings, SCHEMA_VERSION, CORE_LAYER_KEYS } from './defaults.js';
 
 /** Strips nested `snapshots` array before hashing/storing a snapshot payload. */
 export function extractSnapshotPayload(settings) {
@@ -36,7 +36,7 @@ export async function computeShortHash(payload) {
 }
 
 export function summarizeConfigPayload(payload) {
-  const activeLayers = ['main', 'boost', 'protocol'].filter(
+  const activeLayers = CORE_LAYER_KEYS.filter(
     (k) => payload.layers?.[k]?.enabled && (payload.layers?.[k]?.content || '').trim().length > 0,
   ).length;
   const activeSegments = (payload.segments || []).filter(

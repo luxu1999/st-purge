@@ -4,11 +4,9 @@
  * the Live Prompt Inspector.
  */
 
-import { SLOT_PREFIX, PROMPT_POSITION, estimateTokens } from './defaults.js';
+import { CORE_LAYER_KEYS, SLOT_PREFIX, PROMPT_POSITION, estimateTokens } from './defaults.js';
 import { evaluateScopePolicy } from './policy.js';
 import { evaluateCompactionState } from './compaction.js';
-
-const CORE_LAYER_KEYS = ['main', 'boost', 'protocol'];
 
 export class PurgeInjector {
   constructor() {
@@ -39,7 +37,7 @@ export class PurgeInjector {
     const desiredSlots = new Map();
     const entries = [];
 
-    // 1. Built-in 3 layers: main / boost / protocol
+    // 1. Built-in 4 layers: override / main / boost / protocol
     for (const key of CORE_LAYER_KEYS) {
       const layer = settings.layers[key];
       const slotKey = `${SLOT_PREFIX}${key}`;

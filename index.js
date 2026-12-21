@@ -2,7 +2,7 @@
  * st-purge — SillyTavern Extension Entrypoint
  *
  * Features:
- *   1. Granular 3-Layer Prompt Injection (Main / Boost / Protocol) + Custom Prompt Segments
+ *   1. Granular 4-Layer Prompt Injection (Override / Main / Boost / Protocol) + Custom Prompt Segments
  *      with Master Switch, Preset Scope (All / Allowlist / Exclude), and Session Exclusion.
  *   2. One-Click Live Prompt Injection Inspector (panel button + #extensionsMenu + /purge-inspect).
  *   3. Continue & Retry Guard (auto-continue on unclosed tags/truncation, auto-retry on empty/error).
@@ -18,6 +18,7 @@ import {
   SETTINGS_KEY,
   SCHEMA_VERSION,
   BUILTIN_SCOPED_RULES_ID,
+  CORE_LAYER_KEYS,
   PROMPT_POSITION,
   PROMPT_ROLE,
   POSITION_LABELS,
@@ -516,7 +517,7 @@ class PurgeExtensionApp {
             )
             .join('');
 
-    const layerCardsHtml = ['main', 'boost', 'protocol']
+    const layerCardsHtml = CORE_LAYER_KEYS
       .map((key) => {
         const layer = s.layers[key];
         const tok = estimateTokens(layer.content);
@@ -660,6 +661,8 @@ class PurgeExtensionApp {
 
     this.bodyEl.querySelector('#st_purge_restore_defaults')?.addEventListener('click', async () => {
       await createSnapshot(s, '恢复内置默认提示词前自动保护', 'auto');
+      s.layers.override.content = DEFAULT_TEXT_GAME_PROMPTS.override;
+      s.layers.override.enabled = true;
       s.layers.main.content = DEFAULT_TEXT_GAME_PROMPTS.main;
       s.layers.main.enabled = true;
       s.layers.boost.content = DEFAULT_TEXT_GAME_PROMPTS.boost;
@@ -677,7 +680,7 @@ class PurgeExtensionApp {
       this.saveSettings();
       this.syncInjection();
       this.renderBody();
-      notify('success', '已恢复内置文字游戏默认提示词与常驻 Scoped Rules（原配置已自动快照）');
+      notify('success', '已恢复内置文字游戏默认提示词（含破甲工作设定）与常驻 Scoped Rules（原配置已自动快照）');
     });
 
     this.bodyEl.querySelector('#st_purge_toggle_cur_session')?.addEventListener('click', () => {
@@ -716,8 +719,8 @@ class PurgeExtensionApp {
       });
     });
 
-    // Bind 3 core layers
-    for (const key of ['main', 'boost', 'protocol']) {
+    // Bind 4 core layers
+    for (const key of CORE_LAYER_KEYS) {
       this.bodyEl.querySelector(`[data-layer-enabled="${key}"]`)?.addEventListener('change', (ev) => {
         s.layers[key].enabled = ev.target.checked;
         this.saveSettings();
@@ -1278,7 +1281,7 @@ const app = new PurgeExtensionApp();
 
 // Expose clean debug/integration handle on window (without touching any secrets)
 window.__ST_PURGE__ = {
-  version: '1.1.0',
+  version: '1.2.1',
   openInspector: () => app.openInspector(),
   sync: () => app.syncInjection(),
   getLastReport: () => app.injector.lastReport,

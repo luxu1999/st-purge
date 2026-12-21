@@ -35,12 +35,14 @@
   - `预设白名单 (allowlist)`：自动读取宿主全部预设，仅向勾选的预设注入（未选中或空白名单默认不注入）；
   - `预设排除 (exclude)`：仅对未排除的预设生效；
   - `按会话排除 (excludeSessions)`：一键将当前聊天加入或移出排除名单。
-- **三层独立控制（内置酒馆文字游戏默认提示词，可自由修改或一键恢复）**：
+- **四层独立控制（内置酒馆文字游戏默认提示词，可自由修改或一键恢复）**：
+  - `破甲层 (Override · 叙事引擎工作设定)`：默认 `System` / `IN_PROMPT` 开启。完整内置「文字游戏叙事引擎（工作设定）」：确立戏内叙事引擎身份与入戏视角，不写场外话、免责声明或助手式推诿；接住玩家的每一手且不抢写；要求具体呈现、重要节拍不淡化不跳过，题材、强度与露骨程度跟随玩家要求与作品基调；每轮必须推进并附「偷懒警报」、指令优先级，以及七类专业桥段的质感（黑客／侵入、骗局、调查、经营、规则怪谈、现实议题等）。
   - `主注入层 (Main · 叙事与抗谄媚)`：默认聚焦文字游戏场景内有限视角、展示而非告知、角色主体性与抗谄媚、直接推进剧情不跳戏；
   - `尾部强化层 (Boost · @D0 防漂移)`：借鉴 `dsh-purge` 尾部注入思路压在 `@D0`，强化时空连续性、禁止替 `{{user}}` 抢写、防止长对话文风退化；
   - `格式与协议层 (Protocol · 标签与排版卫生)`：确保预设结构标签成对闭合、禁止套用多余外层代码块围栏、单轮一次成稿防双稿外泄。
   - 每层均可独立配置开关、角色（System / User / Assistant）、插入位置（`BEFORE_PROMPT` 顶部 / `IN_PROMPT` 主提示词后 / `IN_CHAT` 聊天深度 `@D`），也可随时点「恢复内置文字游戏默认提示词」。
 - **提示词分段管理（含内置常驻通用 `Scoped Rules`）**：内置「`场景细分规则 (Scoped Rules · 常驻通用)`」分段（默认 `System` / `IN_PROMPT`，覆盖群像互动、冲突博弈代价、信息差与世界观一致、关系自然演进、状态与时空连贯），并可自由新增、重命名、启停、排序（上移/下移）、删除任意数量的自定义提示词分段。
+- **v1.2.1 升级说明**：从旧版升级时只补齐缺失的「破甲层」（默认启用），不会覆盖已修改的主注入层、尾部强化层、协议层或自定义分段；此前手动删除的内置 `Scoped Rules` 不会被强行加回。恢复按钮会同时恢复破甲层与 `Scoped Rules` 的内置文案，原配置仍先自动快照。
 
 ### 2. 一键查看实际注入的提示词（Live Prompt Inspector）
 - **三处快捷入口**：
@@ -97,7 +99,7 @@ node --test test/core.test.mjs
 
 ## Key Capabilities
 
-1. **Granular Prompt Injection & Ordered Segments**: Master switch, preset scoping (`all` / `allowlist` / `exclude`), per-chat exclusion (`excludeSessions`), 3 independent built-in layers (`Main`, `Boost`, `Protocol`), and unlimited ordered custom prompt segments with per-item role (`System`/`User`/`Assistant`), position (`BEFORE_PROMPT`/`IN_PROMPT`/`IN_CHAT`), and depth (`@D`) control—without ever mutating your preset JSON files.
+1. **Granular Prompt Injection & Ordered Segments**: Master switch, preset scoping (`all` / `allowlist` / `exclude`), per-chat exclusion (`excludeSessions`), 4 independent built-in layers (`Override`, `Main`, `Boost`, `Protocol`), and unlimited ordered custom prompt segments with per-item role (`System`/`User`/`Assistant`), position (`BEFORE_PROMPT`/`IN_PROMPT`/`IN_CHAT`), and depth (`@D`) control—without ever mutating your preset JSON files. The v1.2.1 `Override` layer is enabled by default with the full in-character "text-game narrative engine" work-setting (narrative authority, content fidelity, anti-laziness checks, instruction priority, and professional-genre scene craft).
 2. **One-Click Live Prompt Injection Inspector**: Open via the panel button, `#extensionsMenu`, or `/purge-inspect` to inspect the live policy decision chain, every active injected prompt slot, raw vs. macro-expanded preview, character/token counts, and copy-to-clipboard actions.
 3. **Continue & Retry Guard**: Automatically continues replies with unclosed paired tags (e.g. `<now_plot>..</now_plot>`) or truncated endings, and retries empty/too-short/error-matched replies—protected by attempt caps, cooldowns, manual-stop cancellation, and an activity log.
 4. **Compaction Guard**: Live context-window utilization meter with an automatic protective anchor prompt pinned at a configurable depth when approaching context eviction thresholds.
