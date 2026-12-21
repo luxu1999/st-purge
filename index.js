@@ -680,7 +680,7 @@ class PurgeExtensionApp {
       this.saveSettings();
       this.syncInjection();
       this.renderBody();
-      notify('success', '已恢复内置文字游戏默认提示词（含破甲工作设定）与常驻 Scoped Rules（原配置已自动快照）');
+      notify('success', '已恢复内置文字游戏默认提示词（破甲层 + 叙事层）与常驻 Scoped Rules（原配置已自动快照）');
     });
 
     this.bodyEl.querySelector('#st_purge_toggle_cur_session')?.addEventListener('click', () => {
@@ -1281,7 +1281,7 @@ const app = new PurgeExtensionApp();
 
 // Expose clean debug/integration handle on window (without touching any secrets)
 window.__ST_PURGE__ = {
-  version: '1.2.1',
+  version: '1.2.2',
   openInspector: () => app.openInspector(),
   sync: () => app.syncInjection(),
   getLastReport: () => app.injector.lastReport,
