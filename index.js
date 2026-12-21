@@ -16,6 +16,7 @@
 
 import {
   SETTINGS_KEY,
+  SCHEMA_VERSION,
   PROMPT_POSITION,
   PROMPT_ROLE,
   POSITION_LABELS,
@@ -133,8 +134,13 @@ class PurgeExtensionApp {
     if (bag && typeof bag === 'object') {
       if (!bag[SETTINGS_KEY]) {
         bag[SETTINGS_KEY] = normalizeSettings(null);
+        this._needsInitialPersist = true;
       } else if (!this.settings) {
+        const prevSchema = Number(bag[SETTINGS_KEY]?.schemaVersion) || 1;
         bag[SETTINGS_KEY] = normalizeSettings(bag[SETTINGS_KEY]);
+        if (prevSchema < SCHEMA_VERSION) {
+          this._needsInitialPersist = true;
+        }
       }
       this.settings = bag[SETTINGS_KEY];
       return this.settings;
@@ -178,6 +184,10 @@ class PurgeExtensionApp {
     this.initialized = true;
 
     this.getSettings();
+    if (this._needsInitialPersist) {
+      this._needsInitialPersist = false;
+      this.saveSettings();
+    }
     this.guard.onLogChange = () => {
       if (this.activeTab === 'guard') this.renderBody();
     };
