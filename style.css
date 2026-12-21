@@ -1,0 +1,391 @@
+/*
+ * st-purge UI styles — strictly theme-token driven (`--SmartTheme*` / `--rst-*`)
+ * so both dark & light themes (e.g. 月亮浅眠) look crisp in SillyTavern and Rust-SillyTavern.
+ */
+
+#st_purge_settings {
+  margin-bottom: 10px;
+}
+
+.st-purge-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--SmartThemeBodyColor);
+}
+
+.st-purge-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-bar-bg, rgba(128, 128, 128, 0.08));
+}
+
+.st-purge-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-purge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-purge-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--SmartThemeBorderColor);
+  padding-bottom: 6px;
+}
+
+.st-purge-tab-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: transparent;
+  color: var(--SmartThemeBodyColor);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.st-purge-tab-btn:hover {
+  border-color: var(--rst-accent, #7aa2f7);
+}
+
+.st-purge-tab-btn.is-active {
+  border-color: var(--rst-accent, #7aa2f7);
+  background: var(--rst-accent-soft, rgba(122, 162, 247, 0.18));
+  color: var(--SmartThemeBodyColor);
+  font-weight: 600;
+}
+
+.st-purge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-card-bg, rgba(128, 128, 128, 0.06));
+}
+
+.st-purge-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.st-purge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-purge-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.st-purge-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 120px;
+  flex: 1 1 140px;
+}
+
+.st-purge-field-label {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.st-purge-textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  font-family: var(--monoFontFamily, ui-monospace, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-input-bg, rgba(0, 0, 0, 0.2));
+  color: var(--SmartThemeBodyColor);
+}
+
+.st-purge-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.st-purge-badge.badge-pass {
+  background: rgba(34, 197, 94, 0.18);
+  color: #16a34a;
+  border: 1px solid rgba(34, 197, 94, 0.4);
+}
+
+.st-purge-badge.badge-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.st-purge-badge.badge-fail {
+  background: rgba(239, 68, 68, 0.18);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.st-purge-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-bar-bg, rgba(128, 128, 128, 0.08));
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.st-purge-muted {
+  font-size: 12px;
+  opacity: 0.78;
+}
+
+.st-purge-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 140px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-input-bg, rgba(0, 0, 0, 0.12));
+}
+
+.st-purge-preset-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-card-bg, rgba(128, 128, 128, 0.08));
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.st-purge-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--rst-input-bg, rgba(128, 128, 128, 0.18));
+  border: 1px solid var(--SmartThemeBorderColor);
+}
+
+.st-purge-progress-fill {
+  height: 100%;
+  background: var(--rst-accent, #7aa2f7);
+  transition: width 0.25s ease;
+}
+
+.st-purge-progress-fill.is-warn {
+  background: #f59e0b;
+}
+
+.st-purge-progress-fill.is-danger {
+  background: #ef4444;
+}
+
+.st-purge-log-list,
+.st-purge-snap-list,
+.st-purge-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.st-purge-log-row,
+.st-purge-snap-row,
+.st-purge-diag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-bar-bg, rgba(128, 128, 128, 0.06));
+  font-size: 12px;
+}
+
+/* Inspector Modal */
+.st-purge-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  color: var(--SmartThemeBodyColor);
+}
+
+.st-purge-inspect-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--SmartThemeBorderColor);
+}
+
+.st-purge-modal-title {
+  margin: 0 0 4px 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.st-purge-inspect-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.st-purge-section-label {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+
+.st-purge-chain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.st-purge-chain-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-card-bg, rgba(128, 128, 128, 0.06));
+  font-size: 12px;
+}
+
+.st-purge-inspect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.st-purge-inspect-card {
+  border: 1px solid var(--SmartThemeBorderColor);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--rst-card-bg, rgba(128, 128, 128, 0.06));
+}
+
+.st-purge-inspect-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.st-purge-inspect-title,
+.st-purge-inspect-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.st-purge-slot-key {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.st-purge-inspect-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-input-bg, rgba(0, 0, 0, 0.16));
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--monoFontFamily, ui-monospace, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.st-purge-skipped-box {
+  border: 1px dashed var(--SmartThemeBorderColor);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.st-purge-skipped-box > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.st-purge-skipped-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.st-purge-skipped-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+.st-purge-empty {
+  padding: 12px;
+  border-radius: 6px;
+  border: 1px dashed var(--SmartThemeBorderColor);
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.8;
+}

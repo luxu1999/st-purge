@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createDefaultSettings, normalizeSettings, PROMPT_POSITION, PROMPT_ROLE } from '../src/defaults.js';
+import { evaluateScopePolicy } from '../src/policy.js';
+import { PurgeInjector } from '../src/injector.js';
+import { analyzeAssistantMessage, ContinueRetryGuard } from '../src/guard.js';
+import { evaluateCompactionState } from '../src/compaction.js';
+import {
+  createSnapshot,
+  rollbackToSnapshot,
+  exportSettingsBundle,
+  importSettingsBundle,
+} from '../src/snapshots.js';
+import { runSelfCheck, formatDiagnosticText } from '../src/diagnostics.js';
+
+test('4-level scope policy honors enabled, session exclusion, allowlist, and exclude modes', () => {
+  const s = createDefaultSettings();
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P1' }).allowed, true);
+
+  s.enabled = false;
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P1' }).allowed, false);
+
+  s.enabled = true;
+  s.excludeSessions = ['c1'];
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P1' }).allowed, false);
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c2', presetName: 'P1' }).allowed, true);
+
+  s.excludeSessions = [];
+  s.presetMode = 'allowlist';
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P1' }).allowed, false);
+  s.includePresets = ['P1'];
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P1' }).allowed, true);
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P2' }).allowed, false);
+
+  s.presetMode = 'exclude';
+  s.excludePresets = ['P2'];
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P2' }).allowed, false);
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: '' }).allowed, false);
+  assert.equal(evaluateScopePolicy(s, { chatId: 'c1', presetName: 'P1' }).allowed, true);
+});
+
+test('PurgeInjector syncs active layers, segments, compaction anchor, and cleans stale slots', () => {
+  const s = createDefaultSettings();
+  s.layers.main.enabled = true;
+  s.layers.main.content = 'Keep style crisp for {{char}}.';
+  s.layers.boost.enabled = true;
+  s.layers.boost.content = 'End every scene cleanly.';
+  s.segments.push({
+    id: 's1',
+    name: 'Scene Rule',
+    enabled: true,
+    role: PROMPT_ROLE.SYSTEM,
+    position: PROMPT_POSITION.BEFORE_PROMPT,
+    depth: 0,
+    content: 'Honor POV strictly.',
+  });
+  s.compaction.enabled = true;
+  s.compaction.alwaysPin = true;
+  s.compaction.anchorText = 'Pinned continuity anchor.';
+
+  const calls = new Map();
+  const mockCtx = {
+    chatId: 'chat-1',
+    chat: [{ is_user: false, mes: 'hello' }],
+    maxContext: 8192,
+    substituteParams: (txt) => txt.replace(/\{\{char\}\}/g, 'Elara'),
+    setExtensionPrompt: (key, value, pos, depth, _scan, role) => {
+      if (!value) calls.delete(key);
+      else calls.set(key, { value, pos, depth, role });
+    },
+  };
+
+  const inj = new PurgeInjector();
+  const report = inj.sync(s, mockCtx, 'PresetA');
+  assert.equal(report.activeCount, 4);
+  assert.equal(calls.size, 4);
+  assert.equal(calls.get('st_purge_seg_s1').pos, PROMPT_POSITION.BEFORE_PROMPT);
+  assert.equal(report.entries.find((e) => e.id === 'main').expandedText, 'Keep style crisp for Elara.');
+
+  // Disabling master switch must clear all previously registered slots
+  s.enabled = false;
+  const reportOff = inj.sync(s, mockCtx, 'PresetA');
+  assert.equal(reportOff.activeCount, 0);
+  assert.equal(calls.size, 0);
+});
+
+test('ContinueRetryGuard detects unclosed tags, empty/error replies, and respects manual stop', async () => {
+  const cfg = createDefaultSettings().guard;
+  cfg.autoContinueEnabled = true;
+  cfg.autoRetryEnabled = true;
+  cfg.retryPatterns = ['upstream timeout'];
+
+  const unclosed = analyzeAssistantMessage('<now_plot>故事刚开始，但突然断流', cfg);
+  assert.equal(unclosed.action, 'continue');
+
+  const closed = analyzeAssistantMessage('<now_plot>故事完整结束。</now_plot>', cfg);
+  assert.equal(closed.action, 'none');
+
+  const empty = analyzeAssistantMessage('   ', cfg);
+  assert.equal(empty.action, 'retry');
+
+  const errHit = analyzeAssistantMessage('Error: upstream timeout while streaming', cfg);
+  assert.equal(errHit.action, 'retry');
+
+  // Guard runtime cancellation on manual stop
+  const guard = new ContinueRetryGuard();
+  const triggered = [];
+  const settings = createDefaultSettings();
+  settings.guard.autoContinueEnabled = true;
+  settings.guard.cooldownMs = 50;
+  guard.onGenerationStopped();
+  guard.handleGenerationCompleted({
+    settings,
+    scopeAllowed: true,
+    ctx: { chatId: 'c1', chat: [{ is_user: false, mes: '<now_plot>cut off' }] },
+    triggerGenerate: (m) => triggered.push(m),
+  });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(triggered.length, 0);
+});
+
+test('Compaction Guard evaluates CJK/ASCII context usage and triggers above threshold', () => {
+  const s = createDefaultSettings();
+  s.compaction.enabled = true;
+  s.compaction.thresholdPercent = 50;
+  s.compaction.anchorText = 'Pinned rule';
+
+  const bigTurn = '一二三四五六七八九十'.repeat(400); // 4000 CJK chars ~ 5800 tokens
+  const res = evaluateCompactionState(s, {
+    maxContext: 8192,
+    chat: [{ is_user: false, mes: bigTurn }],
+  });
+  assert.equal(res.overThreshold, true);
+  assert.equal(res.shouldPin, true);
+  assert.ok(res.usagePercent >= 50);
+});
+
+test('Snapshots, safe pre-rollback auto-backup, and JSON backup import/export roundtrip', async () => {
+  const s = createDefaultSettings();
+  s.layers.main.content = 'Version 1 prompt';
+  const { entry: snap1 } = await createSnapshot(s, 'V1 baseline', 'manual');
+  assert.ok(snap1.hash.length >= 8);
+
+  s.layers.main.content = 'Version 2 mutated';
+  await rollbackToSnapshot(s, snap1.id);
+  assert.equal(s.layers.main.content, 'Version 1 prompt');
+  assert.equal(s.snapshots.length, 2); // V1 + pre-rollback auto snapshot
+
+  const exported = exportSettingsBundle(s);
+  const fresh = normalizeSettings(null);
+  await importSettingsBundle(fresh, exported);
+  assert.equal(fresh.layers.main.content, 'Version 1 prompt');
+});
+
+test('Self-check diagnostics summarizes checks and formats text report', () => {
+  const s = createDefaultSettings();
+  const inj = new PurgeInjector();
+  const mockCtx = {
+    chatId: 'c1',
+    chat: [],
+    setExtensionPrompt: () => {},
+    eventSource: { on: () => {} },
+    Generate: () => {},
+  };
+  inj.sync(s, mockCtx, 'Starlight');
+  const diag = runSelfCheck({
+    settings: s,
+    ctx: mockCtx,
+    injector: inj,
+    guard: new ContinueRetryGuard(),
+    presetName: 'Starlight',
+    availablePresets: ['Starlight'],
+  });
+  assert.equal(diag.summary.fail, 0);
+  const txt = formatDiagnosticText(diag);
+  assert.ok(txt.includes('st-purge 诊断自检报告'));
+  assert.ok(txt.includes('Starlight'));
+});
