@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createDefaultSettings, normalizeSettings, PROMPT_POSITION, PROMPT_ROLE } from '../src/defaults.js';
+import {
+  BUILTIN_SCOPED_RULES_ID,
+  createDefaultSettings,
+  normalizeSettings,
+  PROMPT_POSITION,
+  PROMPT_ROLE,
+} from '../src/defaults.js';
 import { evaluateScopePolicy } from '../src/policy.js';
 import { PurgeInjector } from '../src/injector.js';
 import { analyzeAssistantMessage, ContinueRetryGuard } from '../src/guard.js';
@@ -74,8 +80,9 @@ test('PurgeInjector syncs active layers, segments, compaction anchor, and cleans
 
   const inj = new PurgeInjector();
   const report = inj.sync(s, mockCtx, 'PresetA');
-  assert.equal(report.activeCount, 4);
-  assert.equal(calls.size, 4);
+  assert.equal(report.activeCount, 5);
+  assert.equal(calls.size, 5);
+  assert.equal(calls.get(`st_purge_seg_${BUILTIN_SCOPED_RULES_ID}`).pos, PROMPT_POSITION.IN_PROMPT);
   assert.equal(calls.get('st_purge_seg_s1').pos, PROMPT_POSITION.BEFORE_PROMPT);
   assert.equal(report.entries.find((e) => e.id === 'main').expandedText, 'Keep style crisp for Elara.');
 
@@ -191,11 +198,12 @@ test('v1.0.0 empty settings automatically receive curated text-game defaults on 
     compaction: { enabled: false, anchorText: '' },
   };
   const upgraded = normalizeSettings(legacyEmpty);
-  assert.equal(upgraded.schemaVersion, 2);
+  assert.equal(upgraded.schemaVersion, 3);
   assert.ok(upgraded.layers.main.content.includes('文字游戏与沉浸叙事核心原则'));
   assert.ok(upgraded.layers.boost.content.includes('多轮防漂移'));
   assert.ok(upgraded.layers.protocol.content.includes('输出格式卫生'));
   assert.ok(upgraded.compaction.anchorText.includes('长对话上下文防丢失锚点'));
+  assert.ok(upgraded.segments.some((seg) => seg.id === BUILTIN_SCOPED_RULES_ID && seg.enabled));
 
   // Existing user with custom prompt must NOT be overwritten
   const legacyCustom = {
@@ -210,4 +218,37 @@ test('v1.0.0 empty settings automatically receive curated text-game defaults on 
   const kept = normalizeSettings(legacyCustom);
   assert.equal(kept.layers.main.content, 'My custom prompt');
   assert.equal(kept.layers.boost.enabled, false);
+  assert.ok(kept.segments.some((seg) => seg.id === BUILTIN_SCOPED_RULES_ID));
+
+  // v1.1.x (schema v2) user upgrading to v1.2.0 receives Scoped Rules while keeping custom segments
+  const v2User = {
+    schemaVersion: 2,
+    enabled: true,
+    layers: createDefaultSettings().layers,
+    segments: [
+      {
+        id: 'my_custom_seg',
+        name: 'My Custom',
+        enabled: true,
+        role: PROMPT_ROLE.SYSTEM,
+        position: PROMPT_POSITION.IN_CHAT,
+        depth: 2,
+        content: 'Keep custom segment intact',
+      },
+    ],
+  };
+  const migratedV3 = normalizeSettings(v2User);
+  assert.equal(migratedV3.schemaVersion, 3);
+  assert.equal(migratedV3.segments.length, 2);
+  assert.equal(migratedV3.segments[0].id, BUILTIN_SCOPED_RULES_ID);
+  assert.equal(migratedV3.segments[1].id, 'my_custom_seg');
+
+  // schema v3 user who intentionally removed Scoped Rules must NOT have it re-added
+  const v3Deleted = normalizeSettings({
+    schemaVersion: 3,
+    enabled: true,
+    layers: createDefaultSettings().layers,
+    segments: [],
+  });
+  assert.equal(v3Deleted.segments.length, 0);
 });

@@ -9,7 +9,8 @@
 
 export const EXTENSION_ID = 'st-purge';
 export const SETTINGS_KEY = 'st_purge';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+export const BUILTIN_SCOPED_RULES_ID = 'scoped_rules_builtin';
 
 /** Official SillyTavern `extension_prompt_types` */
 export const PROMPT_POSITION = {
@@ -68,7 +69,28 @@ export const DEFAULT_TEXT_GAME_PROMPTS = {
 
   compactionAnchor: `[长对话上下文防丢失锚点]
 请维持当前剧情的时空连续性、角色关系基线与有限视角规则；严格保持 {{char}} 既有性格与说话口吻，不要因上文较长而忘记核心设定，并确保所有约定的输出结构标签成对完整闭合。`,
+
+  scopedRules: `<purge_scoped_rules scope="system">
+[常驻通用场景细分规则 (Scoped Rules)]
+- 对话与群像互动：多人在场时明确区分各角色的称呼、声线、站位与立场差异；避免配角全员同质化或沦为单纯附和的背景板，并严禁代写 {{user}} 的台词、动作与心理决策。
+- 冲突、博弈与行动代价：涉及战斗、交涉、潜行、探索或突发危机时，按环境条件与角色能力因果推进，保留真实的阻力、风险与不确定性，不跳步秒胜、不无故降智。
+- 信息差与世界观一致：严格区分“角色亲历/获知的信息”与“场外已知设定”，未亲眼目睹或未被告知的线索角色不得未卜先知；遵守当前世界书与既定规则，不临时吃书。
+- 日常铺垫与关系演进：情感升温、信任建立或矛盾缓和应通过具体事件、动作细节与言语试探自然积累，避免生硬表白、瞬间反转或空洞鸡汤式升华。
+- 状态与时空连贯：时间推移、场景转场、伤势/体力消耗、随身道具与状态栏数值须与正文描写前后吻合，不凭空重置物品或遗漏刚发生的物理后果。
+</purge_scoped_rules>`,
 };
+
+export function createBuiltinScopedRulesSegment() {
+  return {
+    id: BUILTIN_SCOPED_RULES_ID,
+    name: '场景细分规则 (Scoped Rules · 常驻通用)',
+    enabled: true,
+    role: PROMPT_ROLE.SYSTEM,
+    position: PROMPT_POSITION.IN_PROMPT,
+    depth: 0,
+    content: DEFAULT_TEXT_GAME_PROMPTS.scopedRules,
+  };
+}
 
 export function createDefaultSettings() {
   return {
@@ -104,8 +126,8 @@ export function createDefaultSettings() {
         content: DEFAULT_TEXT_GAME_PROMPTS.protocol,
       },
     },
-    /** User-defined ordered prompt segments */
-    segments: [],
+    /** Ordered prompt segments (includes built-in always-on Scoped Rules segment by default) */
+    segments: [createBuiltinScopedRulesSegment()],
     /** Continue & Retry Guard */
     guard: {
       autoContinueEnabled: false,
@@ -217,6 +239,11 @@ export function normalizeSettings(raw) {
         depth: Math.max(0, Math.min(999, Number(s.depth) || 0)),
         content: typeof s.content === 'string' ? s.content : '',
       }));
+  }
+
+  // Upgrading from schema v1/v2 -> v3: seed the built-in always-on Scoped Rules segment once
+  if (prevVersion < 3 && !out.segments.some((seg) => seg.id === BUILTIN_SCOPED_RULES_ID)) {
+    out.segments.unshift(createBuiltinScopedRulesSegment());
   }
 
   if (raw.guard && typeof raw.guard === 'object') {

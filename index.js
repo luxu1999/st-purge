@@ -17,11 +17,13 @@
 import {
   SETTINGS_KEY,
   SCHEMA_VERSION,
+  BUILTIN_SCOPED_RULES_ID,
   PROMPT_POSITION,
   PROMPT_ROLE,
   POSITION_LABELS,
   ROLE_LABELS,
   DEFAULT_TEXT_GAME_PROMPTS,
+  createBuiltinScopedRulesSegment,
   normalizeSettings,
   estimateTokens,
 } from './src/defaults.js';
@@ -665,10 +667,17 @@ class PurgeExtensionApp {
       s.layers.protocol.content = DEFAULT_TEXT_GAME_PROMPTS.protocol;
       s.layers.protocol.enabled = true;
       s.compaction.anchorText = DEFAULT_TEXT_GAME_PROMPTS.compactionAnchor;
+      const scopedDefault = createBuiltinScopedRulesSegment();
+      const existingIdx = s.segments.findIndex((seg) => seg.id === BUILTIN_SCOPED_RULES_ID);
+      if (existingIdx >= 0) {
+        s.segments[existingIdx] = scopedDefault;
+      } else {
+        s.segments.unshift(scopedDefault);
+      }
       this.saveSettings();
       this.syncInjection();
       this.renderBody();
-      notify('success', '已恢复内置文字游戏默认提示词（原配置已自动快照）');
+      notify('success', '已恢复内置文字游戏默认提示词与常驻 Scoped Rules（原配置已自动快照）');
     });
 
     this.bodyEl.querySelector('#st_purge_toggle_cur_session')?.addEventListener('click', () => {
