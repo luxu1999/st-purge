@@ -46,6 +46,7 @@ test('PurgeInjector syncs active layers, segments, compaction anchor, and cleans
   s.layers.main.content = 'Keep style crisp for {{char}}.';
   s.layers.boost.enabled = true;
   s.layers.boost.content = 'End every scene cleanly.';
+  s.layers.protocol.enabled = false;
   s.segments.push({
     id: 's1',
     name: 'Scene Rule',
@@ -176,4 +177,37 @@ test('Self-check diagnostics summarizes checks and formats text report', () => {
   const txt = formatDiagnosticText(diag);
   assert.ok(txt.includes('st-purge 诊断自检报告'));
   assert.ok(txt.includes('Starlight'));
+});
+
+test('v1.0.0 empty settings automatically receive curated text-game defaults on upgrade while custom text is preserved', () => {
+  const legacyEmpty = {
+    schemaVersion: 1,
+    enabled: true,
+    layers: {
+      main: { enabled: true, content: '' },
+      boost: { enabled: false, content: '' },
+      protocol: { enabled: false, content: '' },
+    },
+    compaction: { enabled: false, anchorText: '' },
+  };
+  const upgraded = normalizeSettings(legacyEmpty);
+  assert.equal(upgraded.schemaVersion, 2);
+  assert.ok(upgraded.layers.main.content.includes('文字游戏与沉浸叙事核心原则'));
+  assert.ok(upgraded.layers.boost.content.includes('多轮防漂移'));
+  assert.ok(upgraded.layers.protocol.content.includes('输出格式卫生'));
+  assert.ok(upgraded.compaction.anchorText.includes('长对话上下文防丢失锚点'));
+
+  // Existing user with custom prompt must NOT be overwritten
+  const legacyCustom = {
+    schemaVersion: 1,
+    enabled: true,
+    layers: {
+      main: { enabled: true, content: 'My custom prompt' },
+      boost: { enabled: false, content: '' },
+      protocol: { enabled: false, content: '' },
+    },
+  };
+  const kept = normalizeSettings(legacyCustom);
+  assert.equal(kept.layers.main.content, 'My custom prompt');
+  assert.equal(kept.layers.boost.enabled, false);
 });

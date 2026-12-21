@@ -20,6 +20,7 @@ import {
   PROMPT_ROLE,
   POSITION_LABELS,
   ROLE_LABELS,
+  DEFAULT_TEXT_GAME_PROMPTS,
   normalizeSettings,
   estimateTokens,
 } from './src/defaults.js';
@@ -582,6 +583,7 @@ class PurgeExtensionApp {
             </label>
             <div class="st-purge-row">
               <button type="button" class="menu_button" id="st_purge_refresh_presets">刷新预设列表</button>
+              <button type="button" class="menu_button" id="st_purge_restore_defaults">恢复内置文字游戏默认提示词</button>
               <button type="button" class="menu_button" id="st_purge_toggle_cur_session" ${!currentChatId ? 'disabled' : ''}>
                 ${isCurrentChatExcluded ? '恢复当前会话注入' : '排除当前会话'}
               </button>
@@ -642,6 +644,21 @@ class PurgeExtensionApp {
       this.syncInjection();
       this.renderBody();
       notify('info', '已刷新宿主预设列表');
+    });
+
+    this.bodyEl.querySelector('#st_purge_restore_defaults')?.addEventListener('click', async () => {
+      await createSnapshot(s, '恢复内置默认提示词前自动保护', 'auto');
+      s.layers.main.content = DEFAULT_TEXT_GAME_PROMPTS.main;
+      s.layers.main.enabled = true;
+      s.layers.boost.content = DEFAULT_TEXT_GAME_PROMPTS.boost;
+      s.layers.boost.enabled = true;
+      s.layers.protocol.content = DEFAULT_TEXT_GAME_PROMPTS.protocol;
+      s.layers.protocol.enabled = true;
+      s.compaction.anchorText = DEFAULT_TEXT_GAME_PROMPTS.compactionAnchor;
+      this.saveSettings();
+      this.syncInjection();
+      this.renderBody();
+      notify('success', '已恢复内置文字游戏默认提示词（原配置已自动快照）');
     });
 
     this.bodyEl.querySelector('#st_purge_toggle_cur_session')?.addEventListener('click', () => {
@@ -1242,7 +1259,7 @@ const app = new PurgeExtensionApp();
 
 // Expose clean debug/integration handle on window (without touching any secrets)
 window.__ST_PURGE__ = {
-  version: '1.0.0',
+  version: '1.1.0',
   openInspector: () => app.openInspector(),
   sync: () => app.syncInjection(),
   getLastReport: () => app.injector.lastReport,
