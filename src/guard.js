@@ -27,10 +27,11 @@ export function analyzeAssistantMessage(text, guardCfg = {}) {
       };
     }
     const patterns = Array.isArray(guardCfg.retryPatterns) ? guardCfg.retryPatterns : [];
+    const trimmedLower = trimmed.toLowerCase();
     for (const pat of patterns) {
       if (!pat) continue;
-      if (trimmed.includes(pat)) {
-        return { action: 'retry', reason: `命中异常/重生成关键词「${pat.slice(0, 32)}」` };
+      if (trimmedLower.includes(String(pat).toLowerCase())) {
+        return { action: 'retry', reason: `命中拒答/异常关键词「${pat.slice(0, 32)}」` };
       }
     }
   }

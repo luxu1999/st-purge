@@ -24,6 +24,7 @@ import {
   POSITION_LABELS,
   ROLE_LABELS,
   DEFAULT_TEXT_GAME_PROMPTS,
+  DEFAULT_REFUSAL_PATTERNS,
   createBuiltinScopedRulesSegment,
   normalizeSettings,
   estimateTokens,
@@ -670,6 +671,8 @@ class PurgeExtensionApp {
       s.layers.protocol.content = DEFAULT_TEXT_GAME_PROMPTS.protocol;
       s.layers.protocol.enabled = true;
       s.compaction.anchorText = DEFAULT_TEXT_GAME_PROMPTS.compactionAnchor;
+      s.guard.autoRetryEnabled = true;
+      s.guard.retryPatterns = [...DEFAULT_REFUSAL_PATTERNS];
       const scopedDefault = createBuiltinScopedRulesSegment();
       const existingIdx = s.segments.findIndex((seg) => seg.id === BUILTIN_SCOPED_RULES_ID);
       if (existingIdx >= 0) {
@@ -1281,7 +1284,7 @@ const app = new PurgeExtensionApp();
 
 // Expose clean debug/integration handle on window (without touching any secrets)
 window.__ST_PURGE__ = {
-  version: '1.2.2',
+  version: '1.3.0',
   openInspector: () => app.openInspector(),
   sync: () => app.syncInjection(),
   getLastReport: () => app.injector.lastReport,
