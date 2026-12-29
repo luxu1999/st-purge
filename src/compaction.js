@@ -8,7 +8,7 @@ import { estimateTokens } from './defaults.js';
 export function evaluateCompactionState(settings, runtime = {}) {
   const cfg = settings.compaction || {};
   const chat = Array.isArray(runtime.chat) ? runtime.chat : [];
-  const maxContext = Math.max(1024, Number(runtime.maxContext) || 32768);
+  const maxContext = Math.max(1024, Number(runtime.maxContext) || 128000);
 
   let chatChars = 0;
   let chatTokens = 0;
