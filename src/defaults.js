@@ -19,11 +19,10 @@ import {
   V122_BOOST_PROMPT,
   V122_BOOST_TITLE,
 } from './legacy-defaults.js';
-import { createDefaultModelProfile, normalizeModelProfile } from './model-profiles.js';
 
 export const EXTENSION_ID = 'st-purge';
 export const SETTINGS_KEY = 'st_purge';
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 6;
 export const BUILTIN_SCOPED_RULES_ID = 'scoped_rules_builtin';
 export const CORE_LAYER_KEYS = ['override', 'main', 'boost', 'protocol'];
 
@@ -239,8 +238,6 @@ export function createDefaultSettings() {
         content: DEFAULT_TEXT_GAME_PROMPTS.protocol,
       },
     },
-    /** Model-specific policy profile (DeepSeek / Gemini auto-detection or manual override) */
-    modelProfile: createDefaultModelProfile(),
     /** Ordered prompt segments (includes built-in always-on Scoped Rules segment by default) */
     segments: [createBuiltinScopedRulesSegment()],
     /** Continue & Retry Guard */
@@ -305,7 +302,6 @@ export function normalizeSettings(raw) {
     ...base,
     layers: { ...base.layers },
     schemaVersion: SCHEMA_VERSION,
-    modelProfile: normalizeModelProfile(raw.modelProfile),
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
     presetMode: ['all', 'allowlist', 'exclude'].includes(raw.presetMode)
       ? raw.presetMode

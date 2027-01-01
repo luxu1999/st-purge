@@ -47,7 +47,6 @@ export function buildInspectorElement(report) {
   const render = () => {
     const activeEntries = report.entries.filter((e) => e.active);
     const skippedEntries = report.entries.filter((e) => !e.active);
-    const profile = report.modelProfile;
 
     const chainHtml = report.scope.steps
       .map(
@@ -114,8 +113,6 @@ export function buildInspectorElement(report) {
           <div class="st-purge-muted">
             当前预设：<strong>${escHtml(report.presetName || '（未选择命名预设）')}</strong> ·
             当前会话：<code>${escHtml(report.chatId || '（未进入聊天）')}</code> ·
-            模型：<strong>${escHtml(profile?.modelId || '（未读取到模型名）')}</strong> ·
-            适配层：<strong>${escHtml(profile?.label || '通用基线')}${profile?.active ? '（已注入）' : '（未注入）'}</strong> ·
             激活 <strong>${report.activeCount}</strong> 项（共 ${report.totalChars} 字 / ~${report.totalTokens} tokens）
           </div>
         </div>

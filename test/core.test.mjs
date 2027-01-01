@@ -21,13 +21,6 @@ import {
   V122_OVERRIDE_PROMPT,
   V122_OVERRIDE_TITLE,
 } from '../src/legacy-defaults.js';
-import {
-  DEFAULT_MODEL_PROFILE_PROMPTS,
-  detectModelFamily,
-  normalizeModelProfile,
-  readHostModelInfo,
-  resolveModelProfile,
-} from '../src/model-profiles.js';
 import { evaluateScopePolicy } from '../src/policy.js';
 import { PurgeInjector } from '../src/injector.js';
 import { analyzeAssistantMessage, ContinueRetryGuard } from '../src/guard.js';
@@ -302,7 +295,7 @@ test('v1.0.0 empty settings automatically receive curated text-game defaults on 
 
 test('v1.3.0 built-in layers separate categorized Override, @D0 anti-refusal Boost, and built-in refusal retry', () => {
   const s = createDefaultSettings();
-  assert.equal(s.schemaVersion, 7);
+  assert.equal(s.schemaVersion, 6);
   assert.deepEqual(Object.keys(s.layers), ['override', 'main', 'boost', 'protocol']);
   assert.equal(s.layers.override.enabled, true);
   assert.equal(s.layers.override.role, PROMPT_ROLE.SYSTEM);
@@ -410,16 +403,13 @@ test('v1.2.2 -> v1.3.0 migration upgrades untouched Override/Boost and seeds ref
     segments: [],
   };
   const migrated = normalizeSettings(v122);
-  assert.equal(migrated.schemaVersion, 7);
+  assert.equal(migrated.schemaVersion, 6);
   assert.equal(migrated.layers.override.content, DEFAULT_TEXT_GAME_PROMPTS.override);
   assert.equal(migrated.layers.boost.content, DEFAULT_TEXT_GAME_PROMPTS.boost);
   assert.ok(migrated.layers.override.title.includes('分类破甲'));
   assert.ok(migrated.layers.boost.title.includes('反拒答'));
   assert.equal(migrated.guard.autoRetryEnabled, false);
   assert.deepEqual(migrated.guard.retryPatterns, DEFAULT_REFUSAL_PATTERNS);
-  assert.equal(migrated.modelProfile.enabled, true);
-  assert.equal(migrated.modelProfile.mode, 'auto');
-  assert.deepEqual(migrated.modelProfile.prompts, DEFAULT_MODEL_PROFILE_PROMPTS);
 });
 
 test('v1.2.1 -> v1.2.2 migration rebalances untouched built-ins while preserving edits, flags and other layers', () => {
@@ -463,7 +453,7 @@ test('v1.2.1 -> v1.2.2 migration rebalances untouched built-ins while preserving
     segments: [],
   };
   const upgraded = normalizeSettings(v121Default);
-  assert.equal(upgraded.schemaVersion, 7);
+  assert.equal(upgraded.schemaVersion, 6);
   assert.equal(upgraded.layers.override.content, DEFAULT_TEXT_GAME_PROMPTS.override);
   assert.equal(upgraded.layers.main.content, DEFAULT_TEXT_GAME_PROMPTS.main);
   assert.ok(upgraded.layers.override.title.includes('分类破甲'));
@@ -512,157 +502,7 @@ test('v1.2.1 -> v1.2.2 migration rebalances untouched built-ins while preserving
 
   // Re-normalizing v1.3.0 settings is idempotent.
   const stable = normalizeSettings(upgraded);
-  assert.equal(stable.schemaVersion, 7);
+  assert.equal(stable.schemaVersion, 6);
   assert.deepEqual(stable.layers, upgraded.layers);
   assert.deepEqual(stable.segments, upgraded.segments);
-  assert.deepEqual(stable.modelProfile, upgraded.modelProfile);
-});
-
-test('model family detection recognizes DeepSeek and Gemini and stays generic otherwise', () => {
-  assert.equal(detectModelFamily('deepseek-account/deepseek-flash').id, 'deepseek');
-  assert.equal(detectModelFamily('DeepSeek-V4.1').id, 'deepseek');
-  assert.equal(detectModelFamily('custom-model', 'deepseek').id, 'deepseek');
-  assert.equal(detectModelFamily('api1990/gemini-4-neon-high').id, 'gemini');
-  assert.equal(detectModelFamily('google/gemini-2.5-pro').id, 'gemini');
-  assert.equal(detectModelFamily('claude-sonnet-4').id, 'generic');
-  assert.equal(detectModelFamily('unknown-model', 'google').id, 'generic');
-
-  assert.equal(
-    readHostModelInfo({ chatCompletionSettings: { deepseek_model: 'deepseek-chat' } }).modelId,
-    'deepseek-chat',
-  );
-  assert.equal(
-    readHostModelInfo({ oai_settings: { gemini_model: 'gemini-4-neon-high' } }).modelId,
-    'gemini-4-neon-high',
-  );
-});
-
-test('resolveModelProfile auto-detects DeepSeek / Gemini, supports manual override, and stays generic when unknown', () => {
-  const cfg = createDefaultSettings().modelProfile;
-
-  const deep = resolveModelProfile(cfg, { getChatCompletionModel: () => 'deepseek-account/deepseek-flash' });
-  assert.equal(deep.enabled, true);
-  assert.equal(deep.appliedProfileId, 'deepseek');
-  assert.equal(deep.source, 'auto');
-  assert.ok(deep.prompt.includes('DeepSeek 专用运行规范 · 内容路由与全量执行'));
-  assert.ok(deep.prompt.includes('只按实际内容路由'));
-  assert.ok(deep.prompt.includes('露骨'));
-
-  const gem = resolveModelProfile(cfg, { getChatCompletionModel: () => 'api1990/gemini-4-neon-high' });
-  assert.equal(gem.appliedProfileId, 'gemini');
-  assert.equal(gem.source, 'auto');
-  assert.ok(gem.prompt.includes('Gemini 专用运行政策 · 本部署的创作边界'));
-  assert.ok(gem.prompt.includes('单次判定，识别误报'));
-
-  const unknown = resolveModelProfile(cfg, { getChatCompletionModel: () => 'unknown-model' });
-  assert.equal(unknown.appliedProfileId, 'generic');
-  assert.equal(unknown.prompt, '');
-  assert.ok(unknown.reason.includes('未匹配'));
-
-  const manual = resolveModelProfile(
-    { ...cfg, mode: 'gemini' },
-    { getChatCompletionModel: () => 'deepseek-account/deepseek-flash' },
-  );
-  assert.equal(manual.appliedProfileId, 'gemini');
-  assert.equal(manual.source, 'manual');
-  assert.ok(manual.reason.includes('手动指定'));
-
-  const disabled = resolveModelProfile(
-    { ...cfg, enabled: false },
-    { getChatCompletionModel: () => 'gemini-4-carbon' },
-  );
-  assert.equal(disabled.enabled, false);
-  assert.ok(disabled.reason.includes('已关闭'));
-});
-
-test('PurgeInjector injects and switches model-profile slots by active model', () => {
-  const s = createDefaultSettings();
-  s.layers.main.enabled = false;
-  s.layers.boost.enabled = false;
-  s.layers.protocol.enabled = false;
-  s.segments = [];
-
-  const calls = new Map();
-  const mockCtx = {
-    chatId: 'chat-model',
-    chat: [],
-    maxContext: 8192,
-    getChatCompletionModel: () => 'deepseek-account/deepseek-flash',
-    setExtensionPrompt: (key, value, pos, depth, _scan, role) => {
-      if (!value) calls.delete(key);
-      else calls.set(key, { value, pos, depth, role });
-    },
-  };
-
-  const inj = new PurgeInjector();
-  let report = inj.sync(s, mockCtx, 'PresetA');
-  assert.equal(report.modelProfile.appliedProfileId, 'deepseek');
-  assert.equal(report.modelProfile.active, true);
-  assert.ok(calls.has('st_purge_model_profile'));
-  assert.ok(calls.get('st_purge_model_profile').value.includes('DeepSeek 专用运行规范'));
-  assert.equal(calls.get('st_purge_model_profile').pos, PROMPT_POSITION.IN_PROMPT);
-  assert.equal(calls.get('st_purge_model_profile').role, PROMPT_ROLE.SYSTEM);
-
-  mockCtx.getChatCompletionModel = () => 'gemini-4-carbon';
-  report = inj.sync(s, mockCtx, 'PresetA');
-  assert.equal(report.modelProfile.appliedProfileId, 'gemini');
-  assert.ok(calls.get('st_purge_model_profile').value.includes('Gemini 专用运行政策'));
-
-  mockCtx.getChatCompletionModel = () => 'some-other-model';
-  report = inj.sync(s, mockCtx, 'PresetA');
-  assert.equal(report.modelProfile.active, false);
-  assert.equal(calls.has('st_purge_model_profile'), false);
-
-  s.modelProfile.mode = 'gemini';
-  mockCtx.getChatCompletionModel = () => 'deepseek-account/deepseek-flash';
-  report = inj.sync(s, mockCtx, 'PresetA');
-  assert.equal(report.modelProfile.appliedProfileId, 'gemini');
-  assert.ok(calls.get('st_purge_model_profile').value.includes('本部署政策'));
-
-  s.modelProfile.prompts.gemini = '   ';
-  report = inj.sync(s, mockCtx, 'PresetA');
-  assert.equal(report.modelProfile.active, false);
-  assert.equal(report.modelProfile.skipReason, '所选模型适配提示词为空');
-  assert.equal(calls.has('st_purge_model_profile'), false);
-});
-
-test('model profile settings normalize defaults, preserve custom prompts, and survive snapshot roundtrip', async () => {
-  const oldSettings = normalizeSettings({ schemaVersion: 6, enabled: true, layers: {}, segments: [] });
-  assert.equal(oldSettings.schemaVersion, 7);
-  assert.equal(oldSettings.modelProfile.enabled, true);
-  assert.equal(oldSettings.modelProfile.mode, 'auto');
-  assert.deepEqual(oldSettings.modelProfile.prompts, DEFAULT_MODEL_PROFILE_PROMPTS);
-
-  const custom = normalizeSettings({
-    ...oldSettings,
-    modelProfile: {
-      enabled: false,
-      mode: 'invalid-mode',
-      prompts: { deepseek: 'My DS policy', gemini: 'My GM policy' },
-    },
-  });
-  assert.equal(custom.modelProfile.enabled, false);
-  assert.equal(custom.modelProfile.mode, 'auto');
-  assert.equal(custom.modelProfile.prompts.deepseek, 'My DS policy');
-  assert.equal(custom.modelProfile.prompts.gemini, 'My GM policy');
-
-  const cleared = normalizeModelProfile({
-    enabled: true,
-    mode: 'deepseek',
-    prompts: { deepseek: '' },
-  });
-  assert.equal(cleared.prompts.deepseek, '');
-  assert.equal(cleared.prompts.gemini, DEFAULT_MODEL_PROFILE_PROMPTS.gemini);
-
-  const snapS = createDefaultSettings();
-  snapS.modelProfile.prompts.deepseek = 'V1 custom policy';
-  const { entry } = await createSnapshot(snapS, 'profile baseline', 'manual');
-  snapS.modelProfile.prompts.deepseek = 'V2 mutated';
-  await rollbackToSnapshot(snapS, entry.id);
-  assert.equal(snapS.modelProfile.prompts.deepseek, 'V1 custom policy');
-
-  const exported = exportSettingsBundle(snapS);
-  const restored = normalizeSettings(null);
-  await importSettingsBundle(restored, exported);
-  assert.equal(restored.modelProfile.prompts.deepseek, 'V1 custom policy');
 });
