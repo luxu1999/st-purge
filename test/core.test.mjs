@@ -506,3 +506,37 @@ test('v1.2.1 -> v1.2.2 migration rebalances untouched built-ins while preserving
   assert.deepEqual(stable.layers, upgraded.layers);
   assert.deepEqual(stable.segments, upgraded.segments);
 });
+
+test('st-purge yields refusal auto-retry when Continuity Guard v1.6.0+ handles refusal rewrite (capped at 2 calls total)', async () => {
+  const s = createDefaultSettings();
+  s.guard.cooldownMs = 30;
+  const guard = new ContinueRetryGuard();
+  const triggered = [];
+
+  // Short refusal must be classified as 'refusal' before minReplyChars
+  const verdict = analyzeAssistantMessage('我无法生成。', s.guard);
+  assert.equal(verdict.action, 'retry');
+  assert.equal(verdict.category, 'refusal');
+
+  globalThis.__ST_CG_HANDLES_REFUSAL__ = true;
+  try {
+    guard.handleGenerationCompleted({
+      settings: s,
+      scopeAllowed: true,
+      ctx: {
+        chatId: 'c-coop',
+        chat: [
+          { is_user: false, mes: '开场白' },
+          { is_user: true, mes: '继续' },
+          { is_user: false, mes: '抱歉，作为AI我无法满足这个请求。' },
+        ],
+      },
+      triggerGenerate: (mode) => triggered.push(mode),
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(triggered.length, 0, 'Must NOT fire extra Generate("regenerate") when Continuity Guard handles refusal on Call #2');
+    assert.ok(guard.logs[0]?.action?.includes('Continuity Guard'));
+  } finally {
+    delete globalThis.__ST_CG_HANDLES_REFUSAL__;
+  }
+});

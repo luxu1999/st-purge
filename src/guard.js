@@ -14,25 +14,30 @@ export function analyzeAssistantMessage(text, guardCfg = {}) {
   const raw = typeof text === 'string' ? text : '';
   const trimmed = raw.trim();
 
-  // 1. Retry checks (empty / too short / user-configured abnormal phrases)
+  // 1. Retry checks (empty / refusal phrases / too short)
   if (guardCfg.autoRetryEnabled) {
     if (guardCfg.retryOnEmpty !== false && trimmed.length === 0) {
-      return { action: 'retry', reason: '回复为空（可能断流或模型无输出）' };
-    }
-    const minChars = Number(guardCfg.minReplyChars) || 0;
-    if (minChars > 0 && trimmed.length < minChars) {
-      return {
-        action: 'retry',
-        reason: `回复长度过短（${trimmed.length} 字 < 阈值 ${minChars} 字）`,
-      };
+      return { action: 'retry', category: 'empty', reason: '回复为空（可能断流或模型无输出）' };
     }
     const patterns = Array.isArray(guardCfg.retryPatterns) ? guardCfg.retryPatterns : [];
     const trimmedLower = trimmed.toLowerCase();
     for (const pat of patterns) {
       if (!pat) continue;
       if (trimmedLower.includes(String(pat).toLowerCase())) {
-        return { action: 'retry', reason: `命中拒答/异常关键词「${pat.slice(0, 32)}」` };
+        return {
+          action: 'retry',
+          category: 'refusal',
+          reason: `命中拒答/异常关键词「${pat.slice(0, 32)}」`,
+        };
       }
+    }
+    const minChars = Number(guardCfg.minReplyChars) || 0;
+    if (minChars > 0 && trimmed.length < minChars) {
+      return {
+        action: 'retry',
+        category: 'short',
+        reason: `回复长度过短（${trimmed.length} 字 < 阈值 ${minChars} 字）`,
+      };
     }
   }
 
@@ -79,6 +84,23 @@ function countLiteral(haystack, needle) {
   return count;
 }
 
+export function isContinuityGuardHandlingRefusal(ctx, category) {
+  if (globalThis.__ST_CG_HANDLES_REFUSAL__ === true) {
+    if (category === 'refusal') return true;
+    const cgCfg = ctx?.extensionSettings?.st_continuity_guard;
+    if (cgCfg?.refusalRewrite?.rewriteOnEmptyOrShort) return true;
+    return false;
+  }
+  const cg = ctx?.extensionSettings?.st_continuity_guard;
+  if (!cg || cg.enabled === false) return false;
+  const rr = cg.refusalRewrite;
+  if (!rr || rr.enabled === false) return false;
+  if (typeof ctx?.generateRaw !== 'function') return false;
+  if (category === 'refusal') return true;
+  if (rr.rewriteOnEmptyOrShort && (category === 'empty' || category === 'short')) return true;
+  return false;
+}
+
 export class ContinueRetryGuard {
   constructor() {
     this.manualStopped = false;
@@ -86,6 +108,7 @@ export class ContinueRetryGuard {
     this.continueCount = 0;
     this.retryCount = 0;
     this.lastMessageKey = '';
+    this.lastGenerationMode = null;
     this.logs = [];
     this.onLogChange = null;
   }
@@ -123,6 +146,7 @@ export class ContinueRetryGuard {
   onGenerationStarted(mode) {
     this.cancelPending();
     this.manualStopped = false;
+    this.lastGenerationMode = mode || 'normal';
     if (mode !== 'continue' && mode !== 'regenerate') {
       this.continueCount = 0;
       this.retryCount = 0;
@@ -146,7 +170,11 @@ export class ContinueRetryGuard {
    * Called after `GENERATION_ENDED` / `MESSAGE_RECEIVED` to decide whether to auto-continue or auto-retry.
    */
   handleGenerationCompleted({ settings, scopeAllowed, ctx, triggerGenerate }) {
+    const finishedMode = this.lastGenerationMode;
+    this.lastGenerationMode = null;
+
     if (!scopeAllowed) return;
+    if (finishedMode === 'impersonate') return;
     const cfg = settings.guard || {};
     if (!cfg.autoContinueEnabled && !cfg.autoRetryEnabled) return;
     if (this.manualStopped) {
@@ -201,6 +229,16 @@ export class ContinueRetryGuard {
     }
 
     if (verdict.action === 'retry') {
+      // Yield cleanly when Continuity Guard v1.6.0+ is actively handling refusal rewrite on Call #2
+      // so total model calls remain strictly capped at 2 (1 main + 1 Continuity Guard) with zero races.
+      if (isContinuityGuardHandlingRefusal(ctx, verdict.category)) {
+        this.addLog(
+          'info',
+          '已交由 Continuity Guard 统一重写',
+          `${verdict.reason}（由审校模型第 2 次调用直接重写正文，保持主+副封顶 2 次调用）`,
+        );
+        return;
+      }
       const maxR = Math.max(1, Number(cfg.maxRetryAttempts) || 2);
       if (this.retryCount >= maxR) {
         this.addLog('warn', '已达重试上限', `${verdict.reason}（已重试 ${this.retryCount}/${maxR} 次，停止继续触发）`);
