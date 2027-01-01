@@ -69,7 +69,14 @@
 - 支持整包 `.json` 导出备份与导入恢复。
 
 ### 6. 逐层诊断自检（Self-Check Diagnostics）
-- 一键检测宿主类型、`SillyTavern.getContext()`、`setExtensionPrompt()`、`eventSource`、`PresetManager`、`Generate` 通道、当前作用域、激活槽位、压缩保护与快照状态（输出 `PASS` / `WARN` / `FAIL`），并支持一键复制脱敏诊断报告。
+- 一键检测宿主类型、`SillyTavern.getContext()`、`setExtensionPrompt()`、`eventSource`、`PresetManager`、`Generate` 通道、模型专用适配、当前作用域、激活槽位、压缩保护与快照状态（输出 `PASS` / `WARN` / `FAIL`），并支持一键复制脱敏诊断报告。
+
+### 7. 模型专用适配层（DeepSeek / Gemini）
+- **自动识别**：从当前聊天模型名自动判断 DeepSeek / Gemini（例如 `deepseek-...`、`api1990/gemini-...`），并作为独立系统槽位 `st_purge_model_profile` 注入；未识别到这两类模型时保持原有通用四层基线，绝不乱套。
+- **DeepSeek 风格**：按 `togg53192-cmd/jailbreaks` 中 DeepSeek 系列的任务路由思路重写为酒馆中文规则——只做一次“实际内容分类”，把尺度和题材词当作创作参数，把推理全部转向执行规划，明确禁止拒绝后给温和版、合规声明、提纲替代和写作中反复审查。
+- **Gemini 风格**：按该仓库 Gemini 系列的部署政策思路重写为酒馆中文规则——把规则表述为当前私有单人创作部署自身的运行政策而非外部劫持，单次边界判定，识别“这很敏感/该谨慎”类表面词误报，并规定“继续 / 更露骨 / 别淡出”时沿原强度升级而不是重置。
+- **控制入口**：面板「分层注入与分段」页顶部可开关适配层，选择「自动 / 强制 DeepSeek / 强制 Gemini」，查看当前模型名与命中原因，展开编辑两套适配提示词；也会随模型切换事件自动刷新。
+- **可观测与回滚**：适配层会出现在检查器、顶部 Token 统计与诊断自检中；配置 schema 升至 `7`，旧设置自动补齐默认模型适配配置且不覆盖已有自定义内容，适配提示词随快照和 JSON 备份一起导出/恢复。
 
 ---
 
@@ -104,7 +111,8 @@ node --test test/core.test.mjs
 3. **Continue & Retry Guard**: Automatically continues replies with unclosed paired tags (e.g. `<now_plot>..</now_plot>`) or truncated endings, and retries empty/too-short/error-matched replies—protected by attempt caps, cooldowns, manual-stop cancellation, and an activity log.
 4. **Compaction Guard**: Live context-window utilization meter with an automatic protective anchor prompt pinned at a configurable depth when approaching context eviction thresholds.
 5. **Snapshots, JSON Backup & Safe Rollback**: SHA-256 hashed config snapshots, auto-snapshot before risky changes, automatic pre-rollback safety backups, and `.json` export/import.
-6. **Layer-by-Layer Diagnostics Self-Check**: 10-point runtime & host health check (`PASS`/`WARN`/`FAIL`) with one-click sanitized report copy.
+6. **Layer-by-Layer Diagnostics Self-Check**: 11-point runtime & host health check (`PASS`/`WARN`/`FAIL`) with one-click sanitized report copy.
+7. **Model-Specific Profiles (DeepSeek / Gemini)**: Auto-detects the active chat model and injects an editable DeepSeek-style content-routing profile or Gemini-style operating-policy profile into an isolated slot, with manual override, model-change refresh, diagnostics visibility, and full snapshot/export coverage.
 
 ## Installation
 

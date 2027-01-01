@@ -4,9 +4,16 @@
  * the Live Prompt Inspector.
  */
 
-import { CORE_LAYER_KEYS, SLOT_PREFIX, PROMPT_POSITION, estimateTokens } from './defaults.js';
+import {
+  CORE_LAYER_KEYS,
+  SLOT_PREFIX,
+  PROMPT_POSITION,
+  PROMPT_ROLE,
+  estimateTokens,
+} from './defaults.js';
 import { evaluateScopePolicy } from './policy.js';
 import { evaluateCompactionState } from './compaction.js';
+import { resolveModelProfile } from './model-profiles.js';
 
 export class PurgeInjector {
   constructor() {
@@ -31,6 +38,7 @@ export class PurgeInjector {
 
     const scope = evaluateScopePolicy(settings, runtime);
     const compaction = evaluateCompactionState(settings, runtime);
+    const modelProfile = resolveModelProfile(settings.modelProfile, ctx);
     const substitute =
       typeof ctx?.substituteParams === 'function' ? (t) => String(ctx.substituteParams(t) ?? t) : (t) => t;
 
@@ -67,6 +75,37 @@ export class PurgeInjector {
       entries.push(entry);
       if (active) desiredSlots.set(slotKey, entry);
     }
+
+    // 1b. Model-specific operating-policy profile (DeepSeek / Gemini)
+    const profileSlotKey = `${SLOT_PREFIX}model_profile`;
+    const profileRaw = (modelProfile.prompt || '').trim();
+    let profileSkipReason = '';
+    if (!scope.allowed) profileSkipReason = scope.reason;
+    else if (!modelProfile.enabled) profileSkipReason = '模型专用适配层已关闭';
+    else if (modelProfile.appliedProfileId === 'generic') profileSkipReason = modelProfile.reason;
+    else if (!profileRaw) profileSkipReason = '所选模型适配提示词为空';
+    const profileActive = Boolean(scope.allowed && modelProfile.enabled && profileRaw.length > 0 && !profileSkipReason);
+    const profileExpanded = profileRaw ? substitute(profileRaw) : '';
+    const profileEntry = {
+      kind: 'model_profile',
+      id: 'model_profile',
+      slotKey: profileSlotKey,
+      title: modelProfile.title || '模型专用适配层',
+      active: profileActive,
+      skipReason: profileSkipReason,
+      role: PROMPT_ROLE.SYSTEM,
+      position: PROMPT_POSITION.IN_PROMPT,
+      depth: 0,
+      rawText: profileRaw,
+      expandedText: profileExpanded,
+      chars: profileExpanded.length,
+      tokens: estimateTokens(profileExpanded),
+      profileId: modelProfile.appliedProfileId,
+      modelId: modelProfile.modelId,
+      source: modelProfile.source,
+    };
+    entries.push(profileEntry);
+    if (profileActive) desiredSlots.set(profileSlotKey, profileEntry);
 
     // 2. User-defined ordered prompt segments
     for (const seg of settings.segments || []) {
@@ -158,6 +197,11 @@ export class PurgeInjector {
       presetName: runtime.presetName,
       scope,
       compaction,
+      modelProfile: {
+        ...modelProfile,
+        active: profileEntry.active,
+        skipReason: profileEntry.active ? '' : profileEntry.skipReason || profileSkipReason,
+      },
       entries,
       activeCount: activeEntries.length,
       totalChars,

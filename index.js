@@ -39,6 +39,11 @@ import {
   importSettingsBundle,
 } from './src/snapshots.js';
 import { runSelfCheck, formatDiagnosticText } from './src/diagnostics.js';
+import {
+  createDefaultModelProfile,
+  MODEL_PROFILE_META,
+  resolveModelProfile,
+} from './src/model-profiles.js';
 
 const ROOT_ID = 'st_purge_settings';
 const MENU_INSPECT_ID = 'st_purge_menu_inspect';
@@ -224,6 +229,8 @@ class PurgeExtensionApp {
       ev.MESSAGE_EDITED || 'message_edited',
       ev.MESSAGE_DELETED || 'message_deleted',
       ev.MESSAGE_SWIPED || 'message_swiped',
+      ev.CHATCOMPLETION_MODEL_CHANGED || 'chatcompletion_model_changed',
+      ev.CHAT_COMPLETION_SETTINGS_READY || 'chat_completion_settings_ready',
     ]) {
       es.on(evtName, refresh);
     }
@@ -407,10 +414,23 @@ class PurgeExtensionApp {
     const compBadge = r.compaction?.shouldPin
       ? `<span class="st-purge-badge badge-pass">压缩保护激活</span>`
       : '';
+    const modelProfile = r.modelProfile;
+    let modelBadge = '';
+    if (!modelProfile || !modelProfile.enabled) {
+      modelBadge = `<span class="st-purge-badge badge-warn">模型适配：关闭</span>`;
+    } else if (modelProfile.appliedProfileId === 'generic') {
+      modelBadge = `<span class="st-purge-badge badge-warn">模型适配：通用基线</span>`;
+    } else {
+      modelBadge = `<span class="st-purge-badge ${
+        modelProfile.active ? 'badge-pass' : 'badge-warn'
+      }">模型适配：${esc(modelProfile.label)}${modelProfile.active ? '' : '（待命）'}</span>`;
+    }
     const detail = r.scope.allowed
-      ? `~${r.totalTokens} tokens · 预设：${esc(r.presetName || '默认')}`
+      ? `~${r.totalTokens} tokens · 预设：${esc(r.presetName || '默认')}${
+          r.modelProfile?.modelId ? ` · 模型：${esc(r.modelProfile.modelId)}` : ''
+        }`
       : esc(r.scope.reason);
-    slot.innerHTML = `${badge}${compBadge}<span class="st-purge-muted">${detail}</span>`;
+    slot.innerHTML = `${badge}${modelBadge}${compBadge}<span class="st-purge-muted">${detail}</span>`;
   }
 
   renderTabs() {
@@ -471,6 +491,7 @@ class PurgeExtensionApp {
     const s = this.getSettings();
     const currentChatId = ctx?.chatId ? String(ctx.chatId) : '';
     const currentPreset = getSelectedPresetName(ctx);
+    const modelProfile = resolveModelProfile(s.modelProfile, ctx);
     const presets = [...new Set([...getAllPresetNames(ctx), ...s.includePresets, ...s.excludePresets])];
     const isCurrentChatExcluded = Boolean(currentChatId && s.excludeSessions.includes(currentChatId));
 
@@ -587,6 +608,54 @@ class PurgeExtensionApp {
             })
             .join('');
 
+    const profileBadgeClass =
+      !s.modelProfile.enabled || modelProfile.appliedProfileId === 'generic'
+        ? 'badge-warn'
+        : 'badge-pass';
+    const profileBadgeText = !s.modelProfile.enabled
+      ? '适配层已关闭'
+      : modelProfile.appliedProfileId === 'generic'
+        ? '未匹配 · 通用基线'
+        : `${modelProfile.label} · ${modelProfile.source === 'manual' ? '手动指定' : '已匹配'}`;
+    const profilePromptsHtml = Object.values(MODEL_PROFILE_META)
+      .map((meta) => {
+        const text = s.modelProfile.prompts?.[meta.id] || '';
+        return `<details class="st-purge-profile-details">
+          <summary style="cursor:pointer;">
+            <strong>${esc(meta.label)} 适配提示词</strong>
+            <span class="st-purge-chip" data-profile-chip="${meta.id}">${text.length} 字 · ~${estimateTokens(text)} tok</span>
+          </summary>
+          <div class="st-purge-muted" style="margin:6px 0;">${esc(meta.description)}</div>
+          <textarea class="st-purge-textarea" rows="10" data-model-profile-prompt="${meta.id}" placeholder="输入 ${esc(meta.label)} 适配提示词（支持 {{char}} / {{user}} 宏）…">${esc(text)}</textarea>
+        </details>`;
+      })
+      .join('');
+    const modelProfileCardHtml = `<div class="st-purge-card" data-model-profile-card>
+      <div class="st-purge-card-head">
+        <label class="checkbox_label">
+          <input type="checkbox" id="st_purge_model_profile_enabled" ${s.modelProfile.enabled ? 'checked' : ''} />
+          <strong>模型专用适配（DeepSeek / Gemini）</strong>
+        </label>
+        <span class="st-purge-badge ${profileBadgeClass}">${esc(profileBadgeText)}</span>
+      </div>
+      <div class="st-purge-row">
+        <label class="st-purge-field" style="max-width:260px;">
+          <span class="st-purge-field-label">适配模式</span>
+          <select class="text_pole" id="st_purge_model_profile_mode">
+            <option value="auto" ${s.modelProfile.mode === 'auto' ? 'selected' : ''}>自动识别当前模型 (auto)</option>
+            <option value="deepseek" ${s.modelProfile.mode === 'deepseek' ? 'selected' : ''}>强制 DeepSeek 风格</option>
+            <option value="gemini" ${s.modelProfile.mode === 'gemini' ? 'selected' : ''}>强制 Gemini 风格</option>
+          </select>
+        </label>
+        <div class="st-purge-field">
+          <span class="st-purge-field-label">当前识别</span>
+          <div class="st-purge-muted">模型：<code>${esc(modelProfile.modelId || '未读取到')}</code> · ${esc(modelProfile.reason)}</div>
+        </div>
+      </div>
+      <div class="st-purge-muted">自动模式根据当前聊天模型名在 DeepSeek / Gemini 两套策略间切换；手动模式强制使用所选策略。适配层独立注入并计入 Token 统计，可在注入检查器查看，也可在下方展开编辑。</div>
+      ${profilePromptsHtml}
+    </div>`;
+
     this.bodyEl.innerHTML = `
       <div class="st-purge-root">
         <div class="st-purge-card">
@@ -596,7 +665,7 @@ class PurgeExtensionApp {
               <strong>启用 Purge 提示词注入总开关</strong>
             </label>
             <div class="st-purge-row">
-              <button type="button" class="menu_button" id="st_purge_refresh_presets">刷新预设列表</button>
+              <button type="button" class="menu_button" id="st_purge_refresh_presets">刷新预设与模型</button>
               <button type="button" class="menu_button" id="st_purge_restore_defaults">恢复内置文字游戏默认提示词</button>
               <button type="button" class="menu_button" id="st_purge_toggle_cur_session" ${!currentChatId ? 'disabled' : ''}>
                 ${isCurrentChatExcluded ? '恢复当前会话注入' : '排除当前会话'}
@@ -627,6 +696,8 @@ class PurgeExtensionApp {
           </div>
         </div>
 
+        ${modelProfileCardHtml}
+
         ${layerCardsHtml}
 
         <div class="st-purge-card">
@@ -654,10 +725,38 @@ class PurgeExtensionApp {
       this.renderBody();
     });
 
+    this.bodyEl.querySelector('#st_purge_model_profile_enabled')?.addEventListener('change', (ev) => {
+      s.modelProfile.enabled = ev.target.checked;
+      this.saveSettings();
+      this.syncInjection();
+      this.renderBody();
+    });
+
+    this.bodyEl.querySelector('#st_purge_model_profile_mode')?.addEventListener('change', async (ev) => {
+      await this.maybeAutoSnapshot('切换模型专用适配模式前自动快照');
+      s.modelProfile.mode = ev.target.value;
+      this.saveSettings();
+      this.syncInjection();
+      this.renderBody();
+    });
+
+    this.bodyEl.querySelectorAll('[data-model-profile-prompt]').forEach((textarea) => {
+      textarea.addEventListener('input', (ev) => {
+        const id = textarea.getAttribute('data-model-profile-prompt');
+        if (!id || !s.modelProfile.prompts) return;
+        const value = ev.target.value;
+        s.modelProfile.prompts[id] = value;
+        this.saveSettings();
+        this.syncInjection();
+        const chip = this.bodyEl.querySelector(`[data-profile-chip="${id}"]`);
+        if (chip) chip.textContent = `${value.length} 字 · ~${estimateTokens(value)} tok`;
+      });
+    });
+
     this.bodyEl.querySelector('#st_purge_refresh_presets')?.addEventListener('click', () => {
       this.syncInjection();
       this.renderBody();
-      notify('info', '已刷新宿主预设列表');
+      notify('info', '已刷新宿主预设列表与当前模型识别');
     });
 
     this.bodyEl.querySelector('#st_purge_restore_defaults')?.addEventListener('click', async () => {
@@ -673,6 +772,7 @@ class PurgeExtensionApp {
       s.compaction.anchorText = DEFAULT_TEXT_GAME_PROMPTS.compactionAnchor;
       s.guard.autoRetryEnabled = true;
       s.guard.retryPatterns = [...DEFAULT_REFUSAL_PATTERNS];
+      s.modelProfile = createDefaultModelProfile();
       const scopedDefault = createBuiltinScopedRulesSegment();
       const existingIdx = s.segments.findIndex((seg) => seg.id === BUILTIN_SCOPED_RULES_ID);
       if (existingIdx >= 0) {
@@ -683,7 +783,7 @@ class PurgeExtensionApp {
       this.saveSettings();
       this.syncInjection();
       this.renderBody();
-      notify('success', '已恢复内置文字游戏默认提示词（破甲层 + 叙事层）与常驻 Scoped Rules（原配置已自动快照）');
+      notify('success', '已恢复内置文字游戏默认提示词、模型专用适配与常驻 Scoped Rules（原配置已自动快照）');
     });
 
     this.bodyEl.querySelector('#st_purge_toggle_cur_session')?.addEventListener('click', () => {
@@ -1284,10 +1384,11 @@ const app = new PurgeExtensionApp();
 
 // Expose clean debug/integration handle on window (without touching any secrets)
 window.__ST_PURGE__ = {
-  version: '1.3.0',
+  version: '1.4.0',
   openInspector: () => app.openInspector(),
   sync: () => app.syncInjection(),
   getLastReport: () => app.injector.lastReport,
+  getModelProfile: () => app.injector.lastReport?.modelProfile || null,
   runSelfCheck: () => {
     const ctx = getContextSafe();
     return runSelfCheck({

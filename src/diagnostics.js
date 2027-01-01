@@ -2,6 +2,8 @@
  * Layer-by-layer Host & Runtime Self-Check Diagnostics (inspired by dsh-purge selfcheck).
  */
 
+import { resolveModelProfile } from './model-profiles.js';
+
 export function runSelfCheck({ settings, ctx, injector, guard, presetName, availablePresets }) {
   const checks = [];
   const push = (id, name, status, detail) => checks.push({ id, name, status, detail });
@@ -63,8 +65,26 @@ export function runSelfCheck({ settings, ctx, injector, guard, presetName, avail
       : '未检测到 Generate 接口，自动续写/重试可能无法自动触发',
   );
 
-  // 7. Scope & Active Injections
+  // 7. Model-specific profile (DeepSeek / Gemini)
   const report = injector?.lastReport;
+  const liveProfile = report?.modelProfile || resolveModelProfile(settings?.modelProfile, ctx);
+  const profileStatus = !liveProfile.enabled
+    ? 'WARN'
+    : liveProfile.appliedProfileId === 'generic'
+      ? 'WARN'
+      : liveProfile.active
+        ? 'PASS'
+        : 'WARN';
+  push(
+    'model_profile',
+    '模型专用适配 (DeepSeek / Gemini)',
+    profileStatus,
+    `${liveProfile.label} · 当前模型：${liveProfile.modelId || '未读取'} · ${
+      liveProfile.active ? '已注入' : liveProfile.skipReason || liveProfile.reason || '未注入'
+    }`,
+  );
+
+  // 8. Scope & Active Injections
   if (!report) {
     push('scope', '作用域与注入槽位状态', 'WARN', '尚未执行首次注入同步');
   } else if (!report.scope.allowed) {
@@ -80,7 +100,7 @@ export function runSelfCheck({ settings, ctx, injector, guard, presetName, avail
     );
   }
 
-  // 8. Compaction Guard
+  // 9. Compaction Guard
   const comp = report?.compaction;
   push(
     'compaction',
@@ -91,7 +111,7 @@ export function runSelfCheck({ settings, ctx, injector, guard, presetName, avail
       : '尚未计算上下文占用',
   );
 
-  // 9. Guard runtime
+  // 10. Guard runtime
   const guardOn = Boolean(settings.guard?.autoContinueEnabled || settings.guard?.autoRetryEnabled);
   push(
     'guard',
@@ -102,7 +122,7 @@ export function runSelfCheck({ settings, ctx, injector, guard, presetName, avail
       : '续写与重试护盾均处于关闭状态',
   );
 
-  // 10. Snapshots
+  // 11. Snapshots
   const snapCount = Array.isArray(settings.snapshots) ? settings.snapshots.length : 0;
   push(
     'snapshots',
