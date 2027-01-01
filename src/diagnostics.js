@@ -63,6 +63,18 @@ export function runSelfCheck({ settings, ctx, injector, guard, presetName, avail
       : '未检测到 Generate 接口，自动续写/重试可能无法自动触发',
   );
 
+  // 6b. generateRaw API (for Refusal Rewrite)
+  const hasGenerateRaw =
+    typeof ctx?.generateRaw === 'function' || typeof ctx?.generateQuietPrompt === 'function';
+  push(
+    'generateRaw',
+    '拒答模型重写通道 (generateRaw)',
+    hasGenerateRaw ? 'PASS' : 'WARN',
+    hasGenerateRaw
+      ? '宿主支持 generateRaw，检测到拒答时可直接调用模型重写正文'
+      : '当前宿主未暴露 generateRaw，拒答重写功能不可用（可切回重生成重试）',
+  );
+
   // 7. Scope & Active Injections
   const report = injector?.lastReport;
   if (!report) {
@@ -93,13 +105,19 @@ export function runSelfCheck({ settings, ctx, injector, guard, presetName, avail
 
   // 9. Guard runtime
   const guardOn = Boolean(settings.guard?.autoContinueEnabled || settings.guard?.autoRetryEnabled);
+  const refusalModeLabel =
+    settings.guard?.refusalAction === 'retry'
+      ? '仅重生成重试'
+      : settings.guard?.refusalAction === 'retry_then_rewrite'
+        ? '重试耗尽后模型重写'
+        : '拒答立即模型重写';
   push(
     'guard',
-    '断流续写与异常重试护盾',
+    '断流续写、拒答重写与异常重试护盾',
     guardOn ? 'PASS' : 'WARN',
     guardOn
-      ? `自动续写:${settings.guard.autoContinueEnabled ? '开' : '关'} · 自动重试:${settings.guard.autoRetryEnabled ? '开' : '关'} · 历史日志 ${guard?.logs?.length ?? 0} 条`
-      : '续写与重试护盾均处于关闭状态',
+      ? `自动续写:${settings.guard.autoContinueEnabled ? '开' : '关'} · 拒答/异常拦截:${settings.guard.autoRetryEnabled ? '开' : '关'}（策略:${refusalModeLabel}）· 历史日志 ${guard?.logs?.length ?? 0} 条`
+      : '续写与拒答/重试护盾均处于关闭状态',
   );
 
   // 10. Snapshots

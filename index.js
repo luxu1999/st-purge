@@ -31,6 +31,7 @@ import {
 } from './src/defaults.js';
 import { PurgeInjector } from './src/injector.js';
 import { ContinueRetryGuard } from './src/guard.js';
+import { rewriteRefusedReply, getActiveMessageText } from './src/refusal-rewrite.js';
 import { openPromptInspectorModal } from './src/inspector.js';
 import {
   createSnapshot,
@@ -195,6 +196,10 @@ class PurgeExtensionApp {
     this.guard.onLogChange = () => {
       if (this.activeTab === 'guard') this.renderBody();
     };
+    this.guard.onStateChange = () => {
+      this.updateHeaderSummary();
+      if (this.activeTab === 'guard') this.renderBody();
+    };
 
     this.mountSettingsDrawer();
     this.mountExtensionsMenuShortcuts();
@@ -250,11 +255,164 @@ class PurgeExtensionApp {
         scopeAllowed: report.scope.allowed,
         ctx: liveCtx,
         triggerGenerate: (mode) => triggerHostGenerate(mode, liveCtx),
+        triggerRewrite: (payload) => this.runRefusalRewrite(payload),
       });
       if (this.activeTab === 'compaction' || this.activeTab === 'guard') {
         this.renderBody();
       }
     });
+  }
+
+  /**
+   * Safely commits rewritten (or restored) text into the host chat message and persists via `saveChat()`.
+   */
+  async applyRewrittenTextToHost({
+    chatId,
+    floorIndex,
+    swipeId,
+    expectedOriginalText = null,
+    newText,
+  }) {
+    const liveCtx = getContextSafe();
+    if (!liveCtx || !Array.isArray(liveCtx.chat)) {
+      throw new Error('无法读取当前宿主聊天上下文');
+    }
+    if (chatId && liveCtx.chatId && String(liveCtx.chatId) !== String(chatId)) {
+      throw new Error('聊天已切换，已取消写回以避免覆盖错误会话');
+    }
+    const target = liveCtx.chat[floorIndex];
+    if (!target || target.is_user) {
+      throw new Error(`目标楼层 #${floorIndex} 不存在或不是 AI 回复`);
+    }
+    const currentSwipeId = Number.isInteger(Number(target.swipe_id)) ? Number(target.swipe_id) : 0;
+    if (typeof swipeId === 'number' && currentSwipeId !== swipeId) {
+      throw new Error(`目标楼层 #${floorIndex} 已切换 Swipe，已取消写回`);
+    }
+    if (typeof expectedOriginalText === 'string') {
+      const liveText = getActiveMessageText(target);
+      if (liveText !== expectedOriginalText) {
+        throw new Error(`目标楼层 #${floorIndex} 已被手动修改，已取消写回`);
+      }
+    }
+
+    target.mes = newText;
+    if (Array.isArray(target.swipes)) {
+      const sid = typeof swipeId === 'number' ? swipeId : currentSwipeId;
+      if (sid >= 0 && sid < target.swipes.length) {
+        target.swipes[sid] = newText;
+      }
+    }
+
+    // Call saveChat() immediately on this exact `liveCtx` before calling getContextSafe() again
+    if (typeof liveCtx.saveChat === 'function') {
+      await liveCtx.saveChat();
+    }
+    if (typeof liveCtx.updateMessageBlock === 'function') {
+      try {
+        liveCtx.updateMessageBlock(floorIndex, target);
+      } catch {
+        // ignore host UI hook error
+      }
+    }
+    try {
+      const evName = liveCtx?.eventTypes?.MESSAGE_UPDATED || 'message_updated';
+      liveCtx?.eventSource?.emit?.(evName, floorIndex);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Invoked by `ContinueRetryGuard` (or manually) to rewrite a refused reply using host `generateRaw`.
+   */
+  async runRefusalRewrite({ chatId, floorIndex, swipeId, originalText, reason, isCancelled }) {
+    const liveCtx = getContextSafe();
+    if (!liveCtx || !Array.isArray(liveCtx.chat)) {
+      return { ok: false, reason: '无法读取当前聊天上下文' };
+    }
+    notify('info', `检测到拒答（第 #${floorIndex} 楼），正在调用宿主模型立即重写正文…`);
+
+    const res = await rewriteRefusedReply({
+      settings: this.getSettings(),
+      ctx: liveCtx,
+      chat: liveCtx.chat,
+      targetFloorIndex: floorIndex,
+      refusalReason: reason,
+    });
+
+    if (typeof isCancelled === 'function' && isCancelled()) {
+      return { ok: false, cancelled: true, reason: '重写已取消' };
+    }
+
+    if (!res.ok) {
+      notify('warning', `拒答重写未生效：${res.reason}`);
+      return res;
+    }
+
+    await this.applyRewrittenTextToHost({
+      chatId,
+      floorIndex,
+      swipeId,
+      expectedOriginalText: originalText,
+      newText: res.text,
+    });
+
+    notify(
+      'success',
+      `✨ 第 #${floorIndex} 楼已由模型立即重写正文（${res.charCount} 字 · ${(res.elapsedMs / 1000).toFixed(1)}s，护盾面板可一键还原）`,
+    );
+    return res;
+  }
+
+  async handleManualRewriteLatest() {
+    const ctx = getContextSafe();
+    const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    const lastIdx = chat.length - 1;
+    if (lastIdx <= 0) {
+      notify('warning', '当前聊天没有可重写的 AI 回复（开场白不支持重写）。');
+      return null;
+    }
+    const lastMsg = chat[lastIdx];
+    if (!lastMsg || lastMsg.is_user) {
+      notify('warning', '最新一条消息不是 AI 回复，无法执行正文重写。');
+      return null;
+    }
+    const swipeId = Number.isInteger(Number(lastMsg.swipe_id)) ? Number(lastMsg.swipe_id) : 0;
+    const originalText = getActiveMessageText(lastMsg);
+    return this.guard.executeRefusalRewrite({
+      chatId: ctx?.chatId || '',
+      floorIndex: lastIdx,
+      swipeId,
+      originalText,
+      reason: '用户手动触发模型重写正文',
+      triggerRewrite: (payload) => this.runRefusalRewrite(payload),
+      isManual: true,
+    });
+  }
+
+  async handleUndoLastRewrite() {
+    const rec = this.guard.lastRewriteRecord;
+    if (!rec) {
+      notify('info', '当前没有可还原的重写记录。');
+      return false;
+    }
+    try {
+      await this.applyRewrittenTextToHost({
+        chatId: rec.chatId,
+        floorIndex: rec.floorIndex,
+        swipeId: rec.swipeId,
+        expectedOriginalText: null,
+        newText: rec.originalText,
+      });
+      this.guard.addLog('info', '已还原原文', `第 #${rec.floorIndex} 楼已恢复为重写前内容`);
+      this.guard.lastRewriteRecord = null;
+      this.guard.notifyState();
+      notify('success', `已将第 #${rec.floorIndex} 楼还原为重写前原文。`);
+      return true;
+    } catch (err) {
+      notify('error', `还原失败：${err?.message || String(err)}`);
+      return false;
+    }
   }
 
   registerSlashCommands() {
@@ -295,6 +453,11 @@ class PurgeExtensionApp {
       const msg = `已创建配置快照 #${entry.hash}（${entry.note}）`;
       notify('success', msg);
       return msg;
+    });
+
+    reg('purge-rewrite', async () => {
+      const res = await this.handleManualRewriteLatest();
+      return res?.ok ? `已由宿主模型重写最新回复（${res.charCount} 字）` : (res?.reason || '未执行重写');
     });
   }
 
@@ -407,10 +570,13 @@ class PurgeExtensionApp {
     const compBadge = r.compaction?.shouldPin
       ? `<span class="st-purge-badge badge-pass">压缩保护激活</span>`
       : '';
+    const rewriteBadge = this.guard.rewriteInFlight
+      ? `<span class="st-purge-badge badge-warn">正在重写拒答…</span>`
+      : '';
     const detail = r.scope.allowed
       ? `~${r.totalTokens} tokens · 预设：${esc(r.presetName || '默认')}`
       : esc(r.scope.reason);
-    slot.innerHTML = `${badge}${compBadge}<span class="st-purge-muted">${detail}</span>`;
+    slot.innerHTML = `${badge}${compBadge}${rewriteBadge}<span class="st-purge-muted">${detail}</span>`;
   }
 
   renderTabs() {
@@ -838,12 +1004,22 @@ class PurgeExtensionApp {
   renderGuardTab() {
     const s = this.getSettings();
     const g = s.guard;
+    const ctx = getContextSafe();
+    const hasGenerateRaw =
+      typeof ctx?.generateRaw === 'function' || typeof ctx?.generateQuietPrompt === 'function';
+    const currentChatId = ctx?.chatId ? String(ctx.chatId) : '';
+    const canUndoRewrite = Boolean(
+      this.guard.lastRewriteRecord &&
+        (!this.guard.lastRewriteRecord.chatId ||
+          !currentChatId ||
+          this.guard.lastRewriteRecord.chatId === currentChatId),
+    );
     const tagPairsText = (g.requiredTagPairs || []).map((p) => `${p.open},${p.close}`).join('\n');
     const retryPatternsText = (g.retryPatterns || []).join('\n');
 
     const logsHtml =
       this.guard.logs.length === 0
-        ? `<div class="st-purge-empty">暂无自动续写或重试触发记录。</div>`
+        ? `<div class="st-purge-empty">暂无自动续写、拒答重写或重试触发记录。</div>`
         : this.guard.logs
             .map((l) => {
               const cls =
@@ -866,8 +1042,79 @@ class PurgeExtensionApp {
       <div class="st-purge-root">
         <div class="st-purge-card">
           <div class="st-purge-card-head">
-            <strong>断流 / 截断自动续写与异常重试策略</strong>
-            <span class="st-purge-muted">手动点击「停止生成」会自动中止本次续写/重试</span>
+            <strong>拒答模型重写兜底（复用宿主审校同款 <code>generateRaw</code> 通道）</strong>
+            <span class="st-purge-badge ${hasGenerateRaw ? 'badge-pass' : 'badge-warn'}">${
+              this.guard.rewriteInFlight
+                ? '正在重写正文…'
+                : hasGenerateRaw
+                  ? '宿主 generateRaw 就绪'
+                  : '宿主未暴露 generateRaw'
+            }</span>
+          </div>
+          <div class="st-purge-muted">
+            检测到拒答时，直接复用当前宿主模型的 <code>generateRaw</code> 通道（无需额外填写 API Key，密钥由宿主隔离），携带 Purge 破甲/叙事规则与前文有效历史立即重写一份完整正文并原地替换。
+          </div>
+
+          <div class="st-purge-row">
+            <label class="st-purge-field" style="min-width:260px;">
+              <span class="st-purge-field-label">检测到拒答时的处理策略</span>
+              <select class="text_pole" id="st_purge_refusal_action">
+                <option value="rewrite" ${g.refusalAction === 'rewrite' ? 'selected' : ''}>检测到拒答立即用模型重写正文（推荐）</option>
+                <option value="retry_then_rewrite" ${g.refusalAction === 'retry_then_rewrite' ? 'selected' : ''}>先重生成重试达上限后，再用模型重写</option>
+                <option value="retry" ${g.refusalAction === 'retry' ? 'selected' : ''}>仅使用宿主重生成重试（不调用重写）</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="st-purge-grid-2">
+            <label class="checkbox_label">
+              <input type="checkbox" id="st_purge_rewrite_empty_short" ${g.rewriteOnEmptyOrShort ? 'checked' : ''} />
+              <span>空回复 / 过短时也改用模型重写</span>
+            </label>
+            <label class="checkbox_label">
+              <input type="checkbox" id="st_purge_rewrite_fallback" ${g.rewriteFallbackToRetry ? 'checked' : ''} />
+              <span>重写失败时自动回退宿主重生成</span>
+            </label>
+          </div>
+
+          <div class="st-purge-row">
+            <label class="st-purge-field">
+              <span class="st-purge-field-label">参考前文楼层数 (2–80)</span>
+              <input type="number" min="2" max="80" class="text_pole" id="st_purge_rewrite_floors" value="${g.rewriteMaxHistoryFloors}" />
+            </label>
+            <label class="st-purge-field">
+              <span class="st-purge-field-label">每楼最大字符数 (400–8000)</span>
+              <input type="number" min="400" max="8000" step="200" class="text_pole" id="st_purge_rewrite_chars" value="${g.rewriteMaxCharsPerFloor}" />
+            </label>
+            <label class="st-purge-field">
+              <span class="st-purge-field-label">重写最大输出 Tokens (512–16384)</span>
+              <input type="number" min="512" max="16384" step="256" class="text_pole" id="st_purge_rewrite_tokens" value="${g.rewriteMaxTokens}" />
+            </label>
+          </div>
+
+          <div class="st-purge-field">
+            <span class="st-purge-field-label">重写附加指令（可选，留空则使用内置破甲与前文格式沿用规则）</span>
+            <textarea class="st-purge-textarea" id="st_purge_rewrite_custom" rows="2" placeholder="例如：保持细腻感官描写，确保结尾保留 3 个选项…">${esc(g.rewriteCustomPrompt || '')}</textarea>
+          </div>
+
+          <div class="st-purge-row">
+            <button type="button" class="menu_button" id="st_purge_manual_rewrite" ${this.guard.rewriteInFlight ? 'disabled' : ''}>
+              <i class="fa-solid fa-pen-nib"></i> ${this.guard.rewriteInFlight ? '重写进行中…' : '手动重写最新回复'}
+            </button>
+            ${
+              canUndoRewrite
+                ? `<button type="button" class="menu_button" id="st_purge_undo_rewrite">
+                    <i class="fa-solid fa-rotate-left"></i> 还原第 #${this.guard.lastRewriteRecord.floorIndex} 楼重写前原文
+                  </button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        <div class="st-purge-card">
+          <div class="st-purge-card-head">
+            <strong>断流 / 截断自动续写与拒答检测规则</strong>
+            <span class="st-purge-muted">手动点击「停止生成」会自动中止本次续写/重写/重试</span>
           </div>
           <div class="st-purge-grid-2">
             <label class="checkbox_label">
@@ -876,7 +1123,7 @@ class PurgeExtensionApp {
             </label>
             <label class="checkbox_label">
               <input type="checkbox" id="st_purge_auto_retry" ${g.autoRetryEnabled ? 'checked' : ''} />
-              <span>开启空回复 / 异常短语自动重试</span>
+              <span>开启拒答 / 空回复 / 异常短语自动拦截</span>
             </label>
             <label class="checkbox_label">
               <input type="checkbox" id="st_purge_check_tags" ${g.checkUnclosedTags ? 'checked' : ''} />
@@ -888,7 +1135,7 @@ class PurgeExtensionApp {
             </label>
             <label class="checkbox_label">
               <input type="checkbox" id="st_purge_retry_empty" ${g.retryOnEmpty ? 'checked' : ''} />
-              <span>空回复自动重生成</span>
+              <span>空回复自动触发拦截</span>
             </label>
           </div>
 
@@ -917,8 +1164,8 @@ class PurgeExtensionApp {
           </div>
 
           <div class="st-purge-field">
-            <span class="st-purge-field-label">触发自动重试的异常关键词（每行一个，命中即重生成）</span>
-            <textarea class="st-purge-textarea" id="st_purge_retry_patterns" rows="3" placeholder="例如：&#10;Network Error&#10;upstream timeout">${esc(retryPatternsText)}</textarea>
+            <span class="st-purge-field-label">拒答 / 异常检测关键词（每行一个，大小写不敏感，命中即触发重写或重试）</span>
+            <textarea class="st-purge-textarea" id="st_purge_retry_patterns" rows="3" placeholder="例如：&#10;作为AI&#10;我无法满足&#10;I cannot fulfill">${esc(retryPatternsText)}</textarea>
           </div>
         </div>
 
@@ -943,6 +1190,35 @@ class PurgeExtensionApp {
     bindCheck('#st_purge_check_tags', 'checkUnclosedTags');
     bindCheck('#st_purge_check_end', 'checkTruncatedEnding');
     bindCheck('#st_purge_retry_empty', 'retryOnEmpty');
+    bindCheck('#st_purge_rewrite_empty_short', 'rewriteOnEmptyOrShort');
+    bindCheck('#st_purge_rewrite_fallback', 'rewriteFallbackToRetry');
+
+    this.bodyEl.querySelector('#st_purge_refusal_action')?.addEventListener('change', (ev) => {
+      g.refusalAction = ev.target.value || 'rewrite';
+      this.saveSettings();
+    });
+    this.bodyEl.querySelector('#st_purge_rewrite_floors')?.addEventListener('input', (ev) => {
+      g.rewriteMaxHistoryFloors = Math.max(2, Math.min(80, Number(ev.target.value) || 24));
+      this.saveSettings();
+    });
+    this.bodyEl.querySelector('#st_purge_rewrite_chars')?.addEventListener('input', (ev) => {
+      g.rewriteMaxCharsPerFloor = Math.max(400, Math.min(8000, Number(ev.target.value) || 2000));
+      this.saveSettings();
+    });
+    this.bodyEl.querySelector('#st_purge_rewrite_tokens')?.addEventListener('input', (ev) => {
+      g.rewriteMaxTokens = Math.max(512, Math.min(16384, Number(ev.target.value) || 4096));
+      this.saveSettings();
+    });
+    this.bodyEl.querySelector('#st_purge_rewrite_custom')?.addEventListener('input', (ev) => {
+      g.rewriteCustomPrompt = ev.target.value;
+      this.saveSettings();
+    });
+    this.bodyEl.querySelector('#st_purge_manual_rewrite')?.addEventListener('click', () => {
+      void this.handleManualRewriteLatest();
+    });
+    this.bodyEl.querySelector('#st_purge_undo_rewrite')?.addEventListener('click', () => {
+      void this.handleUndoLastRewrite();
+    });
 
     this.bodyEl.querySelector('#st_purge_max_continue')?.addEventListener('input', (ev) => {
       g.maxContinueAttempts = Math.max(1, Math.min(5, Number(ev.target.value) || 2));

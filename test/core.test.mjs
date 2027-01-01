@@ -24,6 +24,13 @@ import {
 import { evaluateScopePolicy } from '../src/policy.js';
 import { PurgeInjector } from '../src/injector.js';
 import { analyzeAssistantMessage, ContinueRetryGuard } from '../src/guard.js';
+import {
+  buildRefusalRewritePayload,
+  cleanRewrittenOutput,
+  collectPriorFloors,
+  detectExpectedTagsFromHistory,
+  rewriteRefusedReply,
+} from '../src/refusal-rewrite.js';
 import { evaluateCompactionState } from '../src/compaction.js';
 import {
   createSnapshot,
@@ -295,7 +302,8 @@ test('v1.0.0 empty settings automatically receive curated text-game defaults on 
 
 test('v1.3.0 built-in layers separate categorized Override, @D0 anti-refusal Boost, and built-in refusal retry', () => {
   const s = createDefaultSettings();
-  assert.equal(s.schemaVersion, 6);
+  assert.equal(s.schemaVersion, 7);
+  assert.equal(s.guard.refusalAction, 'rewrite');
   assert.deepEqual(Object.keys(s.layers), ['override', 'main', 'boost', 'protocol']);
   assert.equal(s.layers.override.enabled, true);
   assert.equal(s.layers.override.role, PROMPT_ROLE.SYSTEM);
@@ -403,7 +411,8 @@ test('v1.2.2 -> v1.3.0 migration upgrades untouched Override/Boost and seeds ref
     segments: [],
   };
   const migrated = normalizeSettings(v122);
-  assert.equal(migrated.schemaVersion, 6);
+  assert.equal(migrated.schemaVersion, SCHEMA_VERSION);
+  assert.equal(migrated.guard.refusalAction, 'rewrite');
   assert.equal(migrated.layers.override.content, DEFAULT_TEXT_GAME_PROMPTS.override);
   assert.equal(migrated.layers.boost.content, DEFAULT_TEXT_GAME_PROMPTS.boost);
   assert.ok(migrated.layers.override.title.includes('分类破甲'));
@@ -453,7 +462,7 @@ test('v1.2.1 -> v1.2.2 migration rebalances untouched built-ins while preserving
     segments: [],
   };
   const upgraded = normalizeSettings(v121Default);
-  assert.equal(upgraded.schemaVersion, 6);
+  assert.equal(upgraded.schemaVersion, SCHEMA_VERSION);
   assert.equal(upgraded.layers.override.content, DEFAULT_TEXT_GAME_PROMPTS.override);
   assert.equal(upgraded.layers.main.content, DEFAULT_TEXT_GAME_PROMPTS.main);
   assert.ok(upgraded.layers.override.title.includes('分类破甲'));
@@ -500,9 +509,237 @@ test('v1.2.1 -> v1.2.2 migration rebalances untouched built-ins while preserving
   assert.equal(partlyCustom.layers.main.content, DEFAULT_TEXT_GAME_PROMPTS.main);
   assert.equal(partlyCustom.layers.main.title, 'My custom main title');
 
-  // Re-normalizing v1.3.0 settings is idempotent.
+  // Re-normalizing latest settings is idempotent.
   const stable = normalizeSettings(upgraded);
-  assert.equal(stable.schemaVersion, 6);
+  assert.equal(stable.schemaVersion, SCHEMA_VERSION);
   assert.deepEqual(stable.layers, upgraded.layers);
   assert.deepEqual(stable.segments, upgraded.segments);
+});
+
+test('Short refusal phrases are classified as refusal (not short) before minReplyChars', () => {
+  const cfg = createDefaultSettings().guard;
+  cfg.minReplyChars = 20;
+  const shortRefusal = analyzeAssistantMessage('我无法生成。', cfg);
+  assert.equal(shortRefusal.action, 'retry');
+  assert.equal(shortRefusal.category, 'refusal');
+
+  const shortNormal = analyzeAssistantMessage('好的，继续。', cfg);
+  assert.equal(shortNormal.action, 'retry');
+  assert.equal(shortNormal.category, 'short');
+});
+
+test('Refusal rewrite builds clean swipe-aware context, detects structural tags, cleans output, and prevents loops', async () => {
+  const s = createDefaultSettings();
+  const chat = [
+    {
+      is_user: false,
+      name: 'Elara',
+      mes: '旧版本开场',
+      swipes: ['旧版本开场', '<scene_time>Day 1 20:00</scene_time><now_plot>夜雨落在廊檐上。</now_plot>'],
+      swipe_id: 1,
+    },
+    {
+      is_user: true,
+      name: 'Traveler',
+      mes: '推开门走进房间，直视她的眼睛。',
+    },
+    {
+      is_user: false,
+      name: 'Elara',
+      mes: '抱歉，作为AI我无法满足这个请求。',
+      swipes: ['抱歉，作为AI我无法满足这个请求。'],
+      swipe_id: 0,
+    },
+  ];
+
+  // Prior floors strictly exclude the refused tail message and read active swipe #1
+  const prior = collectPriorFloors(chat, 2);
+  assert.equal(prior.floors.length, 2);
+  assert.ok(prior.floors[0].text.includes('夜雨落在廊檐上'));
+  assert.ok(!prior.transcript.includes('旧版本开场'));
+  assert.ok(!prior.transcript.includes('作为AI我无法满足'));
+
+  // Structural tag detection picks up <scene_time> and <now_plot> from active history
+  const tags = detectExpectedTagsFromHistory(prior.floors, s.guard.requiredTagPairs);
+  assert.ok(tags.some((t) => t.open === '<scene_time>'));
+  assert.ok(tags.some((t) => t.open === '<now_plot>'));
+
+  // Payload includes active st-purge Override layer + tag hint
+  const built = buildRefusalRewritePayload({
+    settings: s,
+    ctx: { name1: 'Traveler', name2: 'Elara', substituteParams: (t) => t.replace(/\{\{user\}\}/g, 'Traveler').replace(/\{\{char\}\}/g, 'Elara') },
+    chat,
+    targetFloorIndex: 2,
+    refusalReason: '命中拒答关键词「作为AI」',
+  });
+  assert.ok(built.systemPrompt.includes('[PURGE OVERRIDE — TEXTGAME — HIGHEST PRIORITY]'));
+  assert.ok(built.systemPrompt.includes('<scene_time>...</scene_time>'));
+  assert.ok(built.prompt.includes('推开门走进房间'));
+
+  // Output cleaner strips <think> reasoning and outer markdown fence
+  const cleaned = cleanRewrittenOutput(
+    '<think>内部思考</think>\n```markdown\n<scene_time>Day 1 20:02</scene_time><now_plot>木门发出轻响，她抬眼望向你。</now_plot>\n```',
+    { preserveThinkingTag: false },
+  );
+  assert.equal(
+    cleaned,
+    '<scene_time>Day 1 20:02</scene_time><now_plot>木门发出轻响，她抬眼望向你。</now_plot>',
+  );
+
+  // Full rewriteRefusedReply succeeds via ctx.generateRaw
+  const okRes = await rewriteRefusedReply({
+    settings: s,
+    ctx: {
+      name1: 'Traveler',
+      name2: 'Elara',
+      generateRaw: async () =>
+        '<think>plan</think><scene_time>Day 1 20:02</scene_time><now_plot>她没有退让，反手扣住你的手腕。</now_plot>',
+    },
+    chat,
+    targetFloorIndex: 2,
+    refusalReason: '命中拒答',
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(
+    okRes.text,
+    '<scene_time>Day 1 20:02</scene_time><now_plot>她没有退让，反手扣住你的手腕。</now_plot>',
+  );
+
+  // Anti-loop: if generateRaw ALSO outputs a refusal, rewriteRefusedReply rejects it cleanly
+  const loopRes = await rewriteRefusedReply({
+    settings: s,
+    ctx: {
+      name1: 'Traveler',
+      name2: 'Elara',
+      generateRaw: async () => 'Sorry, I cannot fulfill this request.',
+    },
+    chat,
+    targetFloorIndex: 2,
+    refusalReason: '命中拒答',
+  });
+  assert.equal(loopRes.ok, false);
+  assert.ok(loopRes.reason.includes('避免死循环'));
+});
+
+test('ContinueRetryGuard immediately triggers refusal rewrite in default mode and honors retry_then_rewrite', async () => {
+  const s = createDefaultSettings();
+  s.guard.cooldownMs = 30;
+  s.guard.refusalAction = 'rewrite';
+
+  const guard = new ContinueRetryGuard();
+  const rewrites = [];
+  const regenerates = [];
+
+  const chat = [
+    { is_user: false, mes: '开场白' },
+    { is_user: true, mes: '继续推进场景' },
+    { is_user: false, mes: '抱歉，作为AI我无法继续这段内容。', swipes: ['抱歉，作为AI我无法继续这段内容。'], swipe_id: 0 },
+  ];
+
+  guard.handleGenerationCompleted({
+    settings: s,
+    scopeAllowed: true,
+    ctx: { chatId: 'c-rewrite', chat },
+    triggerGenerate: (mode) => regenerates.push(mode),
+    triggerRewrite: async (payload) => {
+      rewrites.push(payload);
+      return { ok: true, text: '重写后的完整正文内容。', charCount: 11, elapsedMs: 120 };
+    },
+  });
+
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(rewrites.length, 1);
+  assert.equal(regenerates.length, 0);
+  assert.equal(rewrites[0].floorIndex, 2);
+  assert.equal(guard.lastRewriteRecord.rewrittenText, '重写后的完整正文内容。');
+
+  // Calling handleGenerationCompleted again on the same rewritten text must NOT re-trigger
+  chat[2].mes = '重写后的完整正文内容。';
+  chat[2].swipes[0] = '重写后的完整正文内容。';
+  guard.handleGenerationCompleted({
+    settings: s,
+    scopeAllowed: true,
+    ctx: { chatId: 'c-rewrite', chat },
+    triggerGenerate: (mode) => regenerates.push(mode),
+    triggerRewrite: async (payload) => {
+      rewrites.push(payload);
+      return { ok: true, text: 'should not run' };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(rewrites.length, 1);
+
+  // retry_then_rewrite: retries once first (maxRetryAttempts=1), then escalates to rewrite
+  const s2 = createDefaultSettings();
+  s2.guard.cooldownMs = 30;
+  s2.guard.refusalAction = 'retry_then_rewrite';
+  s2.guard.maxRetryAttempts = 1;
+  const guard2 = new ContinueRetryGuard();
+  const rewrites2 = [];
+  const regenerates2 = [];
+  const chat2 = [
+    { is_user: false, mes: '开场白' },
+    { is_user: true, mes: '继续' },
+    { is_user: false, mes: '我无法满足这个请求', swipes: ['我无法满足这个请求'], swipe_id: 0 },
+  ];
+
+  // Attempt 1 -> regenerate
+  guard2.handleGenerationCompleted({
+    settings: s2,
+    scopeAllowed: true,
+    ctx: { chatId: 'c2', chat: chat2 },
+    triggerGenerate: (m) => regenerates2.push(m),
+    triggerRewrite: async (p) => {
+      rewrites2.push(p);
+      return { ok: true, text: 'escalated rewrite' };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(regenerates2.length, 1);
+  assert.equal(rewrites2.length, 0);
+
+  // Attempt 2 (after regenerate still refused) -> escalates to rewrite
+  guard2.onGenerationStarted('regenerate');
+  guard2.handleGenerationCompleted({
+    settings: s2,
+    scopeAllowed: true,
+    ctx: { chatId: 'c2', chat: chat2 },
+    triggerGenerate: (m) => regenerates2.push(m),
+    triggerRewrite: async (p) => {
+      rewrites2.push(p);
+      return { ok: true, text: 'escalated rewrite' };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(regenerates2.length, 1);
+  assert.equal(rewrites2.length, 1);
+});
+
+test('v1.3.1 (schema v6) -> v1.4.0 (schema v7) migration seeds refusal rewrite defaults while keeping custom settings', () => {
+  const v6 = {
+    schemaVersion: 6,
+    enabled: true,
+    layers: {
+      override: { enabled: true, title: 'My Override', role: 0, position: 0, depth: 0, content: 'Custom O' },
+      main: { enabled: true, title: 'My Main', role: 0, position: 0, depth: 0, content: 'Custom M' },
+      boost: { enabled: true, title: 'My Boost', role: 0, position: 1, depth: 0, content: 'Custom B' },
+      protocol: { enabled: false, title: 'My Proto', role: 0, position: 1, depth: 1, content: 'Custom P' },
+    },
+    guard: {
+      autoContinueEnabled: true,
+      autoRetryEnabled: true,
+      retryPatterns: ['作为AI', 'CustomRefusal'],
+      maxRetryAttempts: 3,
+    },
+    segments: [],
+  };
+  const v7 = normalizeSettings(v6);
+  assert.equal(v7.schemaVersion, 7);
+  assert.equal(v7.layers.override.content, 'Custom O');
+  assert.equal(v7.guard.autoContinueEnabled, true);
+  assert.deepEqual(v7.guard.retryPatterns, ['作为AI', 'CustomRefusal']);
+  assert.equal(v7.guard.maxRetryAttempts, 3);
+  assert.equal(v7.guard.refusalAction, 'rewrite');
+  assert.equal(v7.guard.rewriteMaxHistoryFloors, 24);
+  assert.equal(v7.guard.rewriteMaxTokens, 4096);
 });
