@@ -22,11 +22,9 @@ import {
 
 export const EXTENSION_ID = 'st-purge';
 export const SETTINGS_KEY = 'st_purge';
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 6;
 export const BUILTIN_SCOPED_RULES_ID = 'scoped_rules_builtin';
 export const CORE_LAYER_KEYS = ['override', 'main', 'boost', 'protocol'];
-
-export const REFUSAL_ACTION_MODES = ['rewrite', 'retry', 'retry_then_rewrite'];
 
 /** Built-in refusal / OOC safety-boilerplate phrases for automatic retry guard. */
 export const DEFAULT_REFUSAL_PATTERNS = [
@@ -242,7 +240,7 @@ export function createDefaultSettings() {
     },
     /** Ordered prompt segments (includes built-in always-on Scoped Rules segment by default) */
     segments: [createBuiltinScopedRulesSegment()],
-    /** Continue, Retry & Refusal-Rewrite Guard */
+    /** Continue & Retry Guard */
     guard: {
       autoContinueEnabled: false,
       autoRetryEnabled: true,
@@ -259,19 +257,6 @@ export function createDefaultSettings() {
       maxContinueAttempts: 2,
       maxRetryAttempts: 2,
       cooldownMs: 1500,
-      /**
-       * What to do when a refusal is detected:
-       * - 'rewrite' (default): immediately invoke host `generateRaw` model to write a full replacement
-       * - 'retry': classic `Generate('regenerate')` retry
-       * - 'retry_then_rewrite': retry up to `maxRetryAttempts`, then fall back to `generateRaw` rewrite
-       */
-      refusalAction: 'rewrite',
-      rewriteOnEmptyOrShort: false,
-      rewriteMaxHistoryFloors: 24,
-      rewriteMaxCharsPerFloor: 2000,
-      rewriteMaxTokens: 4096,
-      rewriteFallbackToRetry: false,
-      rewriteCustomPrompt: '',
     },
     /** Compaction Guard (protects critical instructions from context eviction) */
     compaction: {
@@ -446,25 +431,6 @@ export function normalizeSettings(raw) {
       maxContinueAttempts: Math.max(1, Math.min(5, Number(raw.guard.maxContinueAttempts) || 2)),
       maxRetryAttempts: Math.max(1, Math.min(5, Number(raw.guard.maxRetryAttempts) || 2)),
       cooldownMs: Math.max(300, Math.min(15000, Number(raw.guard.cooldownMs) || 1500)),
-      refusalAction: REFUSAL_ACTION_MODES.includes(raw.guard.refusalAction)
-        ? raw.guard.refusalAction
-        : base.guard.refusalAction,
-      rewriteOnEmptyOrShort: Boolean(raw.guard.rewriteOnEmptyOrShort),
-      rewriteMaxHistoryFloors: Math.max(
-        2,
-        Math.min(80, Number(raw.guard.rewriteMaxHistoryFloors) || base.guard.rewriteMaxHistoryFloors),
-      ),
-      rewriteMaxCharsPerFloor: Math.max(
-        400,
-        Math.min(8000, Number(raw.guard.rewriteMaxCharsPerFloor) || base.guard.rewriteMaxCharsPerFloor),
-      ),
-      rewriteMaxTokens: Math.max(
-        512,
-        Math.min(16384, Number(raw.guard.rewriteMaxTokens) || base.guard.rewriteMaxTokens),
-      ),
-      rewriteFallbackToRetry: Boolean(raw.guard.rewriteFallbackToRetry),
-      rewriteCustomPrompt:
-        typeof raw.guard.rewriteCustomPrompt === 'string' ? raw.guard.rewriteCustomPrompt : '',
     };
   }
 

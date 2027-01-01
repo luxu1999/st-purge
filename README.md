@@ -54,12 +54,9 @@
   - 每一层/分段的最终注入内容、槽位键名、角色、插入位置与深度、字数与估算 Token 数；
   - 支持在「**宏展开后预览**」与「**原始模板**」之间一键切换，并支持单段或全部一键复制。
 
-### 3. 断流续写、拒答模型立即重写与异常重试（Continue, Refusal-Rewrite & Retry Guard）
-- **拒答检测立即调用模型重写正文（v1.4.0 新增，默认开启）**：检测到回复命中中英文或自定义拒答词库时，默认**立即复用宿主原生的 `ctx.generateRaw` 模型通道**（零额外 API Key 配置、密钥全程由宿主隔离，官方酒馆 & Rust-SillyTavern 均免跨域直通），携带 `st-purge` 激活的破甲/叙事/协议规则与前文有效历史（自动剔除拒答废稿、严格读取每楼当前选定 Swipe、自动沿用前文 `<scene_time>` / `<now_plot>` / `<summary>` 等排版结构标签）直接生成完整正文并原地替换。
-  - 支持在面板切换三种策略：「**检测到拒答立即用模型重写正文（推荐）**」、「先重生成重试达上限后再重写」或「仅重生成重试」；支持手动点击「手动重写最新回复」、斜杠命令 `/purge-rewrite` 以及一键「还原重写前原文」。
-  - 内置防死循环校验（重写结果若再次拒答立即停止），点击「停止生成」或切换聊天/Swipe 时安全中止，绝不覆盖错页。
+### 3. 断流 / 截断自动续写与异常重试（Continue & Retry Guard）
 - **未闭合标签检测**：支持自定义成对标签（默认 `<now_plot>,</now_plot>`、`<summary>,</summary>`、`<thinking>,</thinking>`），仅在回复中出现开标签但缺失闭标签时自动触发 `Generate('continue')` 续写；可选开启句末标点截断检测。
-- **空回复与异常重试**：检测到空消息、字数过短或命中自定义异常短语时，自动触发 `Generate('regenerate')` 重生成（也可选勾选“空回复/过短时改用模型重写”）。
+- **空回复与异常重试**：检测到空消息、字数过短或命中自定义异常短语时，自动触发 `Generate('regenerate')` 重生成。
 - **多重防呆保护**：可设最大连续续写/重试次数上限（1–5 次）与冷却延迟；一旦手动点击「停止生成」或切换聊天立即中止挂起任务，并保留最近 25 条事件日志。
 
 ### 4. 上下文压缩保护（Compaction Guard）
@@ -104,10 +101,10 @@ node --test test/core.test.mjs
 
 1. **Granular Prompt Injection & Ordered Segments**: Master switch, preset scoping (`all` / `allowlist` / `exclude`), per-chat exclusion (`excludeSessions`), 4 independent built-in layers (`Override`, `Main`, `Boost`, `Protocol`), and unlimited ordered custom prompt segments with per-item role (`System`/`User`/`Assistant`), position (`BEFORE_PROMPT`/`IN_PROMPT`/`IN_CHAT`), and depth (`@D`) control—without ever mutating your preset JSON files. In v1.2.2, the enabled-by-default `Override` layer is a concise command-style refusal-suppression prompt (highest priority, complete continuation without softening or substitution), while the `Main` narrative layer carries the craft guidance: limited POV, show-don't-tell, character agency/anti-sycophancy, scene progression, anti-laziness checks, instruction priority, and professional-genre scene craft. Upgrading from v1.2.1 rewrites only untouched built-in Override/Main text and preserves edited content, custom titles, enabled flags, other layers, and custom segments.
 2. **One-Click Live Prompt Injection Inspector**: Open via the panel button, `#extensionsMenu`, or `/purge-inspect` to inspect the live policy decision chain, every active injected prompt slot, raw vs. macro-expanded preview, character/token counts, and copy-to-clipboard actions.
-3. **Continue, Refusal-Rewrite & Retry Guard**: Immediately intercepts OOC refusals and invokes the host's backend-isolated `ctx.generateRaw` channel (no extra API keys or CORS setup needed) with active `st-purge` rules, swipe-aware history, and detected structural tags to write a complete in-place replacement (with anti-loop protection, manual `/purge-rewrite`, and 1-click undo); also supports unclosed-tag auto-continue and empty/short auto-retry.
+3. **Continue & Retry Guard**: Automatically continues replies with unclosed paired tags (e.g. `<now_plot>..</now_plot>`) or truncated endings, and retries empty/too-short/error-matched replies—protected by attempt caps, cooldowns, manual-stop cancellation, and an activity log.
 4. **Compaction Guard**: Live context-window utilization meter with an automatic protective anchor prompt pinned at a configurable depth when approaching context eviction thresholds.
 5. **Snapshots, JSON Backup & Safe Rollback**: SHA-256 hashed config snapshots, auto-snapshot before risky changes, automatic pre-rollback safety backups, and `.json` export/import.
-6. **Layer-by-Layer Diagnostics Self-Check**: 11-point runtime & host health check (`PASS`/`WARN`/`FAIL`, including `generateRaw` readiness) with one-click sanitized report copy.
+6. **Layer-by-Layer Diagnostics Self-Check**: 10-point runtime & host health check (`PASS`/`WARN`/`FAIL`) with one-click sanitized report copy.
 
 ## Installation
 
